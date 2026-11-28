@@ -1,17 +1,18 @@
-// The rules of a VOXELFLIP run: one world, one robot, twelve gems, a gravity direction, energy,
-// a six-slot pack, a portal that wakes when the last gem is taken, lava and void spikes that end the
-// run. Rendering and input live elsewhere; this module only decides what is true.
+// The rules of a run: one world, one miner, twelve gems, a gravity direction, an energy cell, a
+// six-slot pack, and a portal that wakes when the last gem comes out of the ground. Rendering and
+// input live elsewhere; this file only decides what is true.
 //
-// Two threads run through the rules: the vertical journey (down through the caves, then up to the
-// inverted island) and the flip economy (each flip costs a third of the charge; blue fruit buys it
-// back). New in this pass: landings and jumps are surfaced as events so the world reacts, pushing
-// through flowers rustles them, and finding the deep crystal cavern earns a one-time banner.
+// Two threads run through it. The vertical journey: dig down through tunnels and caverns, then flip
+// and climb to the inverted island. The flip economy: each flip costs a third of the cell, and blue
+// fruit found underground buys it back.
 import {
   AIR,
   BLOCKS,
   CAVERN,
+  DAY_LENGTH,
   DIRT,
   ENERGY,
+  FRUIT,
   GEM_TOTAL,
   HOTBAR,
   LAVA,
@@ -21,7 +22,6 @@ import {
   SPIKE,
   STONE,
   TILE,
-  FRUIT,
   VIEW,
 } from './config.js';
 import {
@@ -49,6 +49,10 @@ export const MODE_LOST = 'lost';
 
 const STARTING_PACK = { [DIRT]: 12, [STONE]: 8 };
 
+/** Where the camera wants the player's chest to sit vertically, per gravity. */
+const CAMERA_BIAS = { down: 0.52, up: 0.29 };
+const CAMERA_LEAD = 1.35;
+
 export function randomSeed() {
   return (Math.random() * 0xffffffff) >>> 0;
 }
@@ -69,9 +73,9 @@ export function createGame(seed) {
     dayTime: 0.24,
     camera: { x: 0, y: 0 },
     shake: 0,
-    shakeTime: 0,
     aim: { tileX: -1, tileY: -1, id: AIR, inReach: false, canMine: false, canPlace: false },
     mining: { tileX: -1, tileY: -1, progress: 0 },
+    portal: null,
     portalOpen: false,
     portalPulse: 0,
     message: { text: '', sub: '', life: 0 },
@@ -80,6 +84,7 @@ export function createGame(seed) {
     reason: '',
     stats: { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0 },
     sound: () => {},
+    muted: false,
     flipLock: 0,
     flipFlash: 0,
     titleTime: 0,
@@ -91,7 +96,7 @@ export function createGame(seed) {
   return game;
 }
 
-/** Regenerate the world under a seed. Keeps the current screen; callers choose the mode. */
+/** Rebuild the world and every per-run counter. The current screen is left to the caller. */
 export function newWorld(game, seed) {
   const data = generateWorld(seed);
   game.seed = seed;
@@ -107,7 +112,6 @@ export function newWorld(game, seed) {
   game.time = 0;
   game.dayTime = 0.24;
   game.shake = 0;
-  game.shakeTime = 0;
   game.portalOpen = false;
   game.portalPulse = 0;
   game.portal = { ...data.portal, width: 2.1, height: 3.1 };
@@ -126,25 +130,47 @@ export function newWorld(game, seed) {
   snapCamera(game);
 }
 
-function packCount(game) {
-  return game.inventory[HOTBAR[game.hotbarIndex]] ?? 0;
-}
-
 export function selectedBlock(game) {
   return HOTBAR[game.hotbarIndex];
 }
 
-function cameraBias(player) {
-  // On the ceiling, sit high in the frame: the ground below is the point of the view.
-  return player.gravityDir === -1 ? 0.29 : 0.52;
+export function packCount(game) {
+  return game.inventory[HOTBAR[game.hotbarIndex]] ?? 0;
 }
 
-export function snapCamera(game) {
+function clamp(value, low, high) {
+  return value < low ? low : value > high ? high : value;
+}
+
+function cameraTarget(game, leadX = 0) {
   const p = game.player;
-  const cx = (p.x + p.width / 2) * TILE;
-  const cy = (p.y + p.height / 2) * TILE;
-  game.camera.x = clamp(cx - VIEW.width / 2, 0, game.world.width * TILE - VIEW.width);
-  game.camera.y = clamp(cy - VIEW.height * cameraBias(p), 0, game.world.height * TILE - VIEW.height);
+  const bias = p.gravityDir === -1 ? CAMERA_BIAS.up : CAMERA_BIAS.down;
+  return {
+    x: clamp((p.x + p.width / 2) * TILE - VIEW.width / 2 + leadX, 0, game.world.width * TILE - VIEW.width),
+    y: clamp((p.y + p.height / 2) * TILE - VIEW.height * bias, 0, game.world.height * TILE - VIEW.height),
+  };
+}
+
+/** Jump the camera straight to the robot, used on a new world and on a staged scene. */
+export function snapCamera(game) {
+  const target = cameraTarget(game);
+  game.camera.x = target.x;
+  game.camera.y = target.y;
+}
+
+/**
+ * Frame-rate independent damping. A plain `+= (target - x) * dt * k` changes feel with the frame
+ * rate; `1 - e^(-k dt)` does not. The horizontal follow leads the body slightly in the direction it
+ * is running, so a sprint shows more of what is ahead.
+ */
+function followCamera(game, dt) {
+  const p = game.player;
+  const lead = Math.max(-160, Math.min(160, p.vx * TILE * 0.33));
+  const target = cameraTarget(game, lead);
+  const kx = p.onGround ? 6.5 : 5;
+  const ky = 7.5;
+  game.camera.x += (target.x - game.camera.x) * (1 - Math.exp(-kx * dt));
+  game.camera.y += (target.y - game.camera.y) * (1 - Math.exp(-ky * dt));
 }
 
 export function startRun(game) {
@@ -168,23 +194,22 @@ export function togglePause(game) {
   else if (game.mode === MODE_PAUSED) game.mode = MODE_PLAY;
 }
 
-function clamp(value, low, high) {
-  return value < low ? low : value > high ? high : value;
-}
-
-/** Let the sky drift even while the title screen or an end screen is up. */
+/** The sky keeps moving behind the title and the end screens. */
 export function tickAmbient(game, dt) {
   game.titleTime += dt;
-  game.dayTime = (game.dayTime + dt / 150) % 1;
+  game.dayTime = (game.dayTime + dt / DAY_LENGTH) % 1;
   game.portalPulse += dt;
-  if (game.mode === MODE_TITLE) {
-    const span = Math.max(0, game.world.width * TILE - VIEW.width);
-    const t = game.titleTime * 0.045;
-    const targetX = clamp((game.player.x * TILE - VIEW.width / 2) + Math.sin(t) * 220, 0, span);
-    const targetY = clamp((game.player.y * TILE - VIEW.height * 0.52) + Math.sin(t * 0.6) * 40, 0, game.world.height * TILE - VIEW.height);
-    game.camera.x += (targetX - game.camera.x) * Math.min(1, dt * 1.7);
-    game.camera.y += (targetY - game.camera.y) * Math.min(1, dt * 1.7);
-  }
+  if (game.mode !== MODE_TITLE) return;
+  // A slow drift across the spawn shelf, so the title's background is a real part of the world.
+  const spanX = Math.max(0, game.world.width * TILE - VIEW.width);
+  const spanY = Math.max(0, game.world.height * TILE - VIEW.height);
+  const t = game.titleTime * 0.045;
+  const baseX = game.player.x * TILE - VIEW.width / 2;
+  const baseY = game.player.y * TILE - VIEW.height * 0.52;
+  const targetX = clamp(baseX + Math.sin(t) * 220, 0, spanX);
+  const targetY = clamp(baseY + Math.sin(t * 0.6) * 40, 0, spanY);
+  game.camera.x += (targetX - game.camera.x) * Math.min(1, dt * 1.7);
+  game.camera.y += (targetY - game.camera.y) * Math.min(1, dt * 1.7);
 }
 
 export function updateGame(game, dt, input) {
@@ -195,7 +220,7 @@ export function updateGame(game, dt, input) {
   }
 
   game.time += dt;
-  game.dayTime = (game.dayTime + dt / 150) % 1;
+  game.dayTime = (game.dayTime + dt / DAY_LENGTH) % 1;
   game.portalPulse += dt;
   game.flipLock = Math.max(0, game.flipLock - dt);
   game.flipFlash = Math.max(0, game.flipFlash - dt * 1.9);
@@ -225,13 +250,7 @@ export function updateGame(game, dt, input) {
   playFootsteps(game);
   reactToMotion(game, motion);
 
-  // Camera follows the robot's chest with a soft lag, then clamps to the world.
-  const p = game.player;
-  const targetX = clamp((p.x + p.width / 2) * TILE - VIEW.width / 2, 0, game.world.width * TILE - VIEW.width);
-  const targetY = clamp((p.y + p.height / 2) * TILE - VIEW.height * cameraBias(p), 0, game.world.height * TILE - VIEW.height);
-  const follow = Math.min(1, dt * 7.5);
-  game.camera.x += (targetX - game.camera.x) * follow;
-  game.camera.y += (targetY - game.camera.y) * follow;
+  followCamera(game, dt);
 
   updateAim(game, input.mouse);
   updateMining(game, dt, input.mineHeld);
@@ -244,12 +263,13 @@ export function updateGame(game, dt, input) {
   if (game.message.life > 0) game.message.life = Math.max(0, game.message.life - dt);
 }
 
-/** Turn a physics event into dust, shake and a sound. */
+/** Physics events become dust, a shake and a sound. */
 function reactToMotion(game, motion) {
   const p = game.player;
   if (motion.landed) {
     const strength = Math.min(1, Math.abs(p.vy) / 14 + 0.3);
-    spawnLandingDust(game.effects, p.x + p.width / 2, p.gravityDir > 0 ? p.y + p.height : p.y, p.gravityDir, strength);
+    const footY = p.gravityDir > 0 ? p.y + p.height : p.y;
+    spawnLandingDust(game.effects, p.x + p.width / 2, footY, p.gravityDir, strength);
     game.sound('land');
     if (strength > 0.7) game.shake = Math.max(game.shake, 0.16);
   }
@@ -267,25 +287,22 @@ function playFootsteps(game) {
 }
 
 function updateAim(game, mouse) {
-  const wx = (mouse.x + game.camera.x) / TILE;
-  const wy = (mouse.y + game.camera.y) / TILE;
-  const tileX = Math.floor(wx);
-  const tileY = Math.floor(wy);
+  const tileX = Math.floor((mouse.x + game.camera.x) / TILE);
+  const tileY = Math.floor((mouse.y + game.camera.y) / TILE);
   const p = game.player;
   const distance = Math.hypot(tileX + 0.5 - (p.x + p.width / 2), tileY + 0.5 - (p.y + p.height / 2));
   const inReach = distance <= PLAYER.reach;
   const id = game.world.get(tileX, tileY);
-  const tile = { x: tileX + 0.06, y: tileY + 0.06, width: 0.88, height: 0.88 };
-  const emptyEnough = id === AIR || Boolean(BLOCKS[id]?.decor);
-  const canPlace = inReach && emptyEnough && packCount(game) > 0 && !rectOverlap(game.player, tile);
+  const cell = { x: tileX + 0.06, y: tileY + 0.06, width: 0.88, height: 0.88 };
+  const open = id === AIR || Boolean(BLOCKS[id]?.decor);
   game.aim = {
     tileX,
     tileY,
     id,
     inReach,
-    canMine: inReach && game.world.mineable(tileX, tileY),
-    canPlace,
     distance,
+    canMine: inReach && game.world.mineable(tileX, tileY),
+    canPlace: inReach && open && packCount(game) > 0 && !rectOverlap(game.player, cell),
   };
 }
 
@@ -302,8 +319,9 @@ function updateMining(game, dt, held) {
     game.mining.tileY = aim.tileY;
     game.mining.progress = 0;
   }
-  const def = BLOCKS[aim.id];
-  game.mining.progress += dt / Math.max(0.08, def.mine);
+  // Hardness is seconds at full effort, so stone really does hold out longer than dirt.
+  const hardness = Math.max(0.08, BLOCKS[aim.id]?.hardness ?? 0.4);
+  game.mining.progress += dt / hardness;
   game.player.mineSwing = 1;
   if (game.mining.progress >= 1) {
     breakBlock(game, aim.tileX, aim.tileY);
@@ -314,9 +332,9 @@ function updateMining(game, dt, held) {
 }
 
 function breakBlock(game, tx, ty) {
+  if (!game.world.mineable(tx, ty)) return;
   const id = game.world.get(tx, ty);
   const def = BLOCKS[id];
-  if (!def || !game.world.mineable(tx, ty)) return;
   game.world.mine(tx, ty);
   game.stats.mined += 1;
   spawnBlockChips(game.effects, tx, ty, def.palette, id === RARE ? 16 : 9);
@@ -324,20 +342,25 @@ function breakBlock(game, tx, ty) {
   if (def.gem) {
     game.gems += 1;
     if (id === RARE) game.rareGems += 1;
-    const deep = game.worldData.gems.some((gem) => !gem.rare && gem.deep && gem.x === tx && gem.y === ty);
-    if (deep) game.stats.deepGems += 1;
-    spawnGemGlitter(game.effects, tx + 0.5, ty + 0.5, id === RARE);
-    spawnFloater(game.effects, id === RARE ? '+1 VOID GEM' : '+1 GLOW GEM', tx + 0.5, ty - 0.1, id === RARE ? '#ffb9ff' : '#9bffff');
-    game.sound(id === RARE ? 'rare' : 'gem');
+    if (game.worldData.gems.some((gem) => !gem.rare && gem.deep && gem.x === tx && gem.y === ty)) {
+      game.stats.deepGems += 1;
+    }
+    const rare = id === RARE;
+    spawnGemGlitter(game.effects, tx + 0.5, ty + 0.5, rare);
+    spawnFloater(game.effects, rare ? '+1 VOID GEM' : '+1 GLOW GEM', tx + 0.5, ty - 0.1, rare ? '#ffb9ff' : '#9bffff');
+    game.sound(rare ? 'rare' : 'gem');
     game.shake = Math.max(game.shake, 0.18);
     if (game.gems >= GEM_TOTAL && !game.portalOpen) openPortal(game);
     else if (game.gems === 1) game.message = { text: 'FLIP UNLOCKED', sub: 'Press F — you will fall upward', life: 4.5 };
-  } else {
-    const drop = def.drops ?? id;
-    if (HOTBAR.includes(drop)) game.inventory[drop] = (game.inventory[drop] ?? 0) + 1;
-    game.sound('break');
-    if (HOTBAR.includes(drop)) spawnFloater(game.effects, `+1 ${def.name}`, tx + 0.5, ty - 0.1, '#ffe9b0');
+    return;
   }
+
+  const drop = def.drop ?? id;
+  if (HOTBAR.includes(drop)) {
+    game.inventory[drop] = (game.inventory[drop] ?? 0) + 1;
+    spawnFloater(game.effects, `+1 ${def.name}`, tx + 0.5, ty - 0.1, '#ffe9b0');
+  }
+  game.sound('break');
 }
 
 function tryPlace(game) {
@@ -354,8 +377,7 @@ function tryPlace(game) {
   if (!game.world.place(aim.tileX, aim.tileY, id)) return;
   game.inventory[id] = count - 1;
   game.stats.placed += 1;
-  const def = BLOCKS[id];
-  spawnBlockChips(game.effects, aim.tileX, aim.tileY, def.palette, 5);
+  spawnBlockChips(game.effects, aim.tileX, aim.tileY, BLOCKS[id].palette, 5);
   game.sound('place');
 }
 
@@ -370,21 +392,25 @@ function tryFlip(game) {
     game.sound('deny');
     return;
   }
-  energySpent(game.player, ENERGY.flipCost);
-  flipPlayer(game.player);
+  const p = game.player;
+  energySpent(p, ENERGY.flipCost);
+  flipPlayer(p);
   game.stats.flips += 1;
   game.shake = 0.7;
   game.flipLock = 0.28;
   game.flipFlash = 1;
-  spawnFlipSparks(game.effects, game.player.x + game.player.width / 2, game.player.y + game.player.height / 2, game.player.gravityDir);
+  spawnFlipSparks(game.effects, p.x + p.width / 2, p.y + p.height / 2, p.gravityDir);
   game.sound('flip');
-  const up = game.player.gravityDir === -1;
-  game.message = { text: up ? 'FALLING UP' : 'FALLING DOWN', sub: up ? 'Land on the ceiling — jump (Space) to drop away' : 'Back to the floor', life: 2.2 };
+  const up = p.gravityDir === -1;
+  game.message = {
+    text: up ? 'FALLING UP' : 'FALLING DOWN',
+    sub: up ? 'Land on the ceiling — jump (Space) to drop away' : 'Back to the floor',
+    life: 2.2,
+  };
 }
 
 function checkTouchables(game) {
-  const tiles = bodyTiles(game.world, game.player, 0.1);
-  for (const tile of tiles) {
+  for (const tile of bodyTiles(game.world, game.player, 0.1)) {
     if (tile.id === LAVA) {
       loseRun(game, 'lava');
       return;
@@ -409,11 +435,11 @@ function checkTouchables(game) {
   }
 }
 
-/** A single banner the first time the robot drops into the crystal cavern band. */
+/** One banner the first time the robot reaches the deep crystal band. */
 function checkDeepCavern(game) {
   if (game.deepSeen) return;
-  const cavernTop = game.world.height - CAVERN.topFromBottom;
-  if (game.player.y + game.player.height / 2 < cavernTop) return;
+  const top = game.world.height - CAVERN.topFromBottom;
+  if (game.player.y + game.player.height / 2 < top) return;
   game.deepSeen = true;
   game.message = {
     text: 'CRYSTAL CAVERN',
@@ -424,19 +450,18 @@ function checkDeepCavern(game) {
 }
 
 function checkGoal(game) {
-  if (!game.portalOpen) return;
+  if (!game.portalOpen || !game.portal) return;
   const p = game.portal;
-  if (!p) return;
-  const rect = { x: p.x - p.width / 2, y: p.y, width: p.width, height: p.height };
-  if (rectOverlap(game.player, rect)) winRun(game);
+  const mouth = { x: p.x - p.width / 2, y: p.y, width: p.width, height: p.height };
+  if (rectOverlap(game.player, mouth)) winRun(game);
 }
 
 function openPortal(game) {
   game.portalOpen = true;
   game.portalPulse = 0;
-  const d = game.worldData;
-  game.portal = { ...d.portal, width: 2.1, height: 3.1 };
-  spawnPortalBurst(game.effects, d.portal.x, d.portal.y + 1.5);
+  const data = game.worldData;
+  game.portal = { ...data.portal, width: 2.1, height: 3.1 };
+  spawnPortalBurst(game.effects, data.portal.x, data.portal.y + 1.5);
   game.sound('portal');
   game.shake = 0.8;
   game.message = { text: 'PORTAL AWAKE', sub: 'All twelve gems found — return to the surface', life: 6 };
@@ -448,7 +473,8 @@ function winRun(game) {
   game.timeBonus = Math.max(0, Math.round((SCORE.timeBase - game.time) * SCORE.timeRate));
   game.score = game.gems * SCORE.perGem + game.timeBonus;
   game.sound('win');
-  spawnParticles(game.effects, game.player.x + 0.5, game.player.y + 0.8, '#fff7c2', 50, { speed: 7, gravity: 0, life: 1.6 });
+  const p = game.player;
+  spawnParticles(game.effects, p.x + 0.5, p.y + 0.8, '#fff7c2', 50, { speed: 7, gravity: 0, life: 1.6 });
 }
 
 function loseRun(game, reason) {
@@ -460,14 +486,12 @@ function loseRun(game, reason) {
   game.sound('lose');
   game.shake = 1;
   const p = game.player;
-  spawnParticles(
-    game.effects,
-    p.x + p.width / 2,
-    p.y + p.height / 2,
-    reason === 'lava' ? '#ff8a32' : '#b9a4e8',
-    32,
-    { speed: 6, gravity: reason === 'lava' ? -4 : 14, life: 1.2, size: 0.18 },
-  );
+  spawnParticles(game.effects, p.x + p.width / 2, p.y + p.height / 2, reason === 'lava' ? '#ff8a32' : '#b9a4e8', 32, {
+    speed: 6,
+    gravity: reason === 'lava' ? -4 : 14,
+    life: 1.2,
+    size: 0.18,
+  });
 }
 
 export const LOSS_TEXT = {
@@ -482,5 +506,3 @@ export const LOSS_TEXT = {
     hint: 'Jump (Space) to drop away from the ceiling and clear the spikes.',
   },
 };
-
-export { packCount };

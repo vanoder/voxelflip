@@ -1,10 +1,10 @@
-// The mutable tile grid: constant-time reads and writes, solidity and mining rules, placement, and
-// the few spatial queries the rest of the game asks of the world. Generation lives in worldgen.js.
-// The grid is deliberately dumb: no tile knows about any other tile, and nothing here caches. A
-// generator, a screenshot scene and a player's pickaxe all write through these same few methods.
-import { AIR, BEDROCK, BLOCKS, LAVA, SPIKE } from './config.js';
+// The live tile grid. Generation builds a flat Uint8Array; this module wraps it with the handful of
+// questions the rest of the game asks: is this solid, can it be mined, put one back, clear a room.
+// Nothing is cached and no tile knows about its neighbours, so a cave carve, a staged screenshot and
+// a player's pickaxe all go through exactly the same writes.
+import { AIR, BEDROCK, BLOCKS } from './config.js';
 
-/** Build the plain rectangular grid a generated world is handed. */
+/** A blank grid, used by tests and by any caller that wants a canvas before generation. */
 export function createGrid(width, height) {
   return { cells: new Uint8Array(width * height), width, height };
 }
@@ -12,25 +12,24 @@ export function createGrid(width, height) {
 export function createWorld(data) {
   const { cells, width, height } = data;
 
-  const index = (x, y) => y * width + x;
   const inside = (x, y) => x >= 0 && y >= 0 && x < width && y < height;
-  const get = (x, y) => (inside(x, y) ? cells[index(x, y)] : BEDROCK);
+  const get = (x, y) => (inside(x, y) ? cells[y * width + x] : BEDROCK);
   const set = (x, y, id) => {
-    if (inside(x, y)) cells[index(x, y)] = id;
+    if (inside(x, y)) cells[y * width + x] = id;
   };
-  const solid = (x, y) => BLOCKS[get(x, y)].solid;
+
   const block = (x, y) => BLOCKS[get(x, y)];
-  const decor = (x, y) => Boolean(block(x, y).decor);
+  const solid = (x, y) => BLOCKS[get(x, y)].solid;
+  const decor = (x, y) => BLOCKS[get(x, y)].decor;
 
-  /** Breakable means a player can mine the tile, even if it is a gem. */
-  const mineable = (x, y) => {
-    const id = get(x, y);
-    if (id === AIR || id === BEDROCK) return false;
-    const def = BLOCKS[id];
-    return Number.isFinite(def.mine) && def.mine > 0 && id !== LAVA && id !== SPIKE;
-  };
+  /** Breakable: visible, finite hardness, and not a hazard. Gems count as breakable. */
+  function mineable(x, y) {
+    const def = BLOCKS[get(x, y)];
+    if (!def || def.id === AIR || def.id === BEDROCK) return false;
+    return !def.hazard && Number.isFinite(def.hardness);
+  }
 
-  /** Turns a tile to air and returns what was there, or AIR if it cannot be mined. */
+  /** Explode one tile to air and report what stood there (AIR when it will not give). */
   function mine(x, y) {
     if (!mineable(x, y)) return AIR;
     const id = get(x, y);
@@ -39,11 +38,12 @@ export function createWorld(data) {
   }
 
   /**
-   * Place a solid block in empty air. A decoration standing in the cell is brushed aside instead of
-   * silently blocking the build, which is what a player expects when they build over a flower.
+   * Put a solid block down in open space. Scenery in the way is trampled rather than blocking the
+   * build, which is what a player expects when they drop a block on a flower.
    */
   function place(x, y, id) {
-    if (!inside(x, y) || !BLOCKS[id] || !BLOCKS[id].solid) return false;
+    const def = BLOCKS[id];
+    if (!inside(x, y) || !def || !def.solid) return false;
     const current = get(x, y);
     if (current !== AIR && !BLOCKS[current].decor) return false;
     set(x, y, id);
@@ -54,26 +54,25 @@ export function createWorld(data) {
     if (inside(x, y) && get(x, y) !== BEDROCK) set(x, y, AIR);
   }
 
-  /** Fill an inclusive rectangle with one tile. Used by cave carving and screenshot staging. */
+  /** Fill an inclusive rectangle, used by caves, the portal shelf and staged scenes. */
   function fill(x0, y0, x1, y1, id) {
     for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y += 1) {
       for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 1) set(x, y, id);
     }
   }
 
-  /** The first solid tile from the top of a column, used for landmarks and staging. */
+  /** First solid tile from the top of a column. */
   function topAt(x) {
     for (let y = 0; y < height; y += 1) if (solid(x, y)) return y;
     return height - 1;
   }
 
-  /** The first solid tile at or below `fromY`, or -1 when the column is open to the floor. */
+  /** First solid tile at or below fromY, or -1 if the column is open all the way down. */
   function floorBelow(x, fromY) {
     for (let y = Math.max(0, fromY); y < height; y += 1) if (solid(x, y)) return y;
     return -1;
   }
 
-  /** Count tiles with one id in the world; cheap enough for end-of-run tallies, not per frame. */
   function count(id) {
     let total = 0;
     for (let i = 0; i < cells.length; i += 1) if (cells[i] === id) total += 1;
@@ -88,8 +87,8 @@ export function createWorld(data) {
     seed: data.seed,
     get,
     set,
-    solid,
     block,
+    solid,
     decor,
     inside,
     mineable,

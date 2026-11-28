@@ -1,11 +1,11 @@
-// Boot and the one loop. Reads a seed from ?seed= (decimal, hex or any short word) and a scene from
-// ?shot=, creates the game, then runs a fixed 1/60 s simulation with rendering every frame. UI clicks
-// become state changes here; the run's own keys are handled by game.js.
+// Boot and the single loop. Reads ?seed= (decimal, hex or any short word) and ?shot= (a staged
+// scene), builds the game, then runs a fixed 1/60 s simulation while painting every frame. Screen
+// clicks become state changes here; the run's own keys are handled by game.js.
 //
-// The loop is clamped twice: a frame never advances more than MAX_FRAME seconds, and a single frame
-// never runs more than MAX_STEPS simulation steps. Together they keep a background tab, a debugger
-// pause or a cold first frame from fast-forwarding the robot through a wall.
-import { STEP, VIEW } from './config.js';
+// The loop is clamped twice -- a frame never advances more than MAX_FRAME seconds and never runs
+// more than MAX_STEPS steps -- so a backgrounded tab or a debugger pause cannot fast-forward the
+// robot through a wall when control returns.
+import { SEED_KEY, STEP, VIEW } from './config.js';
 import { createAudio } from './audio.js';
 import {
   MODE_LOST,
@@ -31,31 +31,33 @@ const MAX_STEPS = 6;
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
 
-/** Resolve ?seed= first, then the stored seed, then a fresh roll. Words are hashed, not rejected. */
+/** ?seed= wins, then the stored seed, then a fresh roll. Words are hashed, not rejected. */
 function resolveSeed() {
   const raw = params.get('seed');
   if (raw) {
-    const numeric = Number.parseInt(raw, 10);
-    if (Number.isInteger(numeric) && String(numeric) === raw.trim()) return numeric >>> 0;
-    const hex = /^0x/i.test(raw) ? Number.parseInt(raw, 16) : Number.NaN;
-    if (Number.isInteger(hex)) return hex >>> 0;
+    const decimal = Number.parseInt(raw, 10);
+    if (Number.isInteger(decimal) && String(decimal) === raw.trim()) return decimal >>> 0;
+    if (/^0x/i.test(raw)) {
+      const hex = Number.parseInt(raw, 16);
+      if (Number.isInteger(hex)) return hex >>> 0;
+    }
     return seedFromText(raw.slice(0, 64));
   }
   try {
-    const stored = window.localStorage.getItem('voxelflip-seed');
+    const stored = window.localStorage.getItem(SEED_KEY);
     if (stored) {
       const value = Number.parseInt(stored, 10);
       if (Number.isInteger(value)) return value >>> 0;
     }
   } catch {
-    // Private mode or a blocked storage partition: fall through to a random seed.
+    // Private mode or a blocked partition: a random seed is perfectly fine.
   }
   return randomSeed();
 }
 
 function rememberSeed(seed) {
   try {
-    window.localStorage.setItem('voxelflip-seed', String(seed));
+    window.localStorage.setItem(SEED_KEY, String(seed));
   } catch {
     // Storing is a convenience, never a requirement.
   }
@@ -70,12 +72,10 @@ const input = createInput(canvas);
 
 game.sound = (name) => audio.play(name);
 rememberSeed(seed);
-
 document.title = 'VOXELFLIP — mine the floor, flip the sky';
 
 function setHum() {
-  if (!audio.isUnlocked()) return;
-  if (audio.isMuted()) return;
+  if (!audio.isUnlocked() || audio.isMuted()) return;
   const level = game.mode === MODE_PLAY ? 0.024 : game.mode === MODE_PAUSED ? 0.008 : 0.014;
   audio.setHum(level);
 }
@@ -98,15 +98,19 @@ function newWorldAction() {
   rememberSeed(next);
 }
 
+function beginRun() {
+  audio.unlock();
+  startRun(game);
+  setHum();
+}
+
 function handleUi() {
   for (const click of input.takeUiClicks()) {
     if (click.button !== 0) continue;
     const action = screenAction(game, click.x, click.y);
     if (!action) continue;
     if (action === 'start') {
-      audio.unlock();
-      startRun(game);
-      setHum();
+      beginRun();
     } else if (action === 'newWorld') {
       audio.unlock();
       newWorldAction();
@@ -117,11 +121,8 @@ function handleUi() {
       setHum();
     } else if (action === 'resume') {
       if (game.mode === MODE_PAUSED) game.mode = MODE_PLAY;
-      else if (game.mode === MODE_TITLE) {
-        audio.unlock();
-        startRun(game);
-      }
-      setHum();
+      else if (game.mode === MODE_TITLE) beginRun();
+      else setHum();
     } else if (action === 'mute') {
       toggleMute();
     }
@@ -144,16 +145,15 @@ function handleModeKeys(frame) {
     }
     if (frame.newWorldPressed) newWorldAction();
   } else if (game.mode === MODE_WON || game.mode === MODE_LOST) {
-    if (frame.restartPressed) {
+    if (frame.restartPressed || frame.newWorldPressed) {
       restartRun(game);
       rememberSeed(game.seed);
     }
-    if (frame.newWorldPressed) restartRun(game);
   }
   setHum();
 }
 
-/** Stage a screenshot scene, paint it twice, and only then raise the probe's flag. */
+/** Stage a scene, paint it twice, then raise the probe's flag so a capture cannot catch a blank. */
 function runStagedScene(name) {
   const mouse = stageShot(name, game);
   let painted = 0;
@@ -178,10 +178,9 @@ function runGame() {
   window.addEventListener('keydown', unlockAudio, { once: true });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      input.clearHeld();
-      if (game.mode === MODE_PLAY) game.mode = MODE_PAUSED;
-    }
+    if (!document.hidden) return;
+    input.clearHeld();
+    if (game.mode === MODE_PLAY) game.mode = MODE_PAUSED;
   });
 
   function frame(now) {
@@ -212,7 +211,6 @@ function runGame() {
 
 if (shotName) runStagedScene(shotName);
 else {
-  // The title screen is the first thing anyone sees, and it earns its music on the first gesture.
   setHum();
   runGame();
 }

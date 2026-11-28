@@ -45,8 +45,8 @@
     outline: none;
     cursor: crosshair;
   }
-  /* A short boot card, removed by main.js once the first real frame is painted. If a browser has
-     no ES modules the card stays and explains what is missing instead of showing a black page. */
+  /* A short boot card, faded by main.js after the first real frames. If a browser has no ES
+     modules, the card stays and says what is missing instead of showing a black page. */
   #boot {
     position: fixed;
     inset: 0;
@@ -116,8 +116,8 @@
 
 <script type="module" src="./js/main.js"></script>
 <script>
-  // The boot card belongs to the page, not the game, so it can disappear even if a module fails
-  // late. Two frames ensure the canvas has something real underneath before the card fades.
+  // The boot card belongs to the page, not the game, so it can leave even if a module dies late.
+  // Two frames first, so the canvas already shows a real render underneath when the card fades.
   (function () {
     var boot = document.getElementById('boot');
     if (!boot) return;

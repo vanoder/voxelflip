@@ -1,9 +1,11 @@
-// VOXELFLIP's tuning and vocabulary in one place. A tile is the unit of length in simulation and
-// collision; TILE only enters when painting. Gravity normal is +1 (down), flipped is -1 (up).
+// Every tuning number VOXELFLIP uses, plus the block catalogue, in one file. A tile is both the
+// simulation unit and the collision unit; TILE is only a paint scale. Gravity points along
+// gravityDir: +1 down, -1 up, and "jump" always means away from the surface underfoot.
 //
-// Two kinds of tile live here: bodies and decoration. Decoration (flowers, tall grass) shares the
-// grid but never blocks a body and can never be mined, so it is pure scenery that the generator can
-// sprinkle on any turf without changing how the level reads or plays.
+// Tiles come in three flavours here: solid bodies (collide, mine), hazards (touch, die), and
+// decoration (walk through, never mine). Keeping the three apart in the table means the world,
+// the physics and the renderer never have to special-case a block id of their own.
+
 export const STEP = 1 / 60;
 export const VIEW = { width: 1280, height: 720 };
 export const TILE = 24;
@@ -28,40 +30,55 @@ export const FLOWER = 14;
 export const TALLGRASS = 15;
 
 /**
- * Every tile kind: its name, base colours, whether it stops the body, how long it takes to mine,
- * what it leaves in the pack, and whether it glows in the dark. `placeable` tiles fill the six-slot
- * hotbar; gem tiles are the win condition and are never carried as building material. Decorations
- * are marked `decor` so the renderer knows to draw them as sprites over their own column and the
- * simulation knows to walk straight through them.
+ * Build one block definition. `hardness` is the seconds a continuous left-click takes to break it
+ * (Infinity means unbreakable), `palette` is [body, light, highlight, shadow], and the flags carry
+ * the semantics: solid collides, gem is a win item, hazard kills, decor is scenery, placeable can
+ * be put back down from the hotbar.
  */
+function block(id, name, palette, options = {}) {
+  return {
+    id,
+    name,
+    palette,
+    solid: options.solid ?? true,
+    hardness: options.hardness ?? 0.4,
+    drop: options.drop ?? id,
+    placeable: options.placeable ?? false,
+    gem: options.gem ?? false,
+    hazard: options.hazard ?? false,
+    decor: options.decor ?? false,
+  };
+}
+
 export const BLOCKS = [
-  { id: AIR, name: 'Air', solid: false, mine: 0, palette: null },
-  { id: DIRT, name: 'Dirt', solid: true, mine: 0.34, placeable: true, palette: ['#6b4426', '#7d512e', '#825a34', '#5b3a21'] },
-  { id: GRASS, name: 'Turf', solid: true, mine: 0.32, drops: DIRT, palette: ['#6b4426', '#7d512e', '#825a34', '#5b3a21'] },
-  { id: STONE, name: 'Stone', solid: true, mine: 0.62, placeable: true, palette: ['#5c6472', '#6b7382', '#79808e', '#4d5563'] },
-  { id: MOSS, name: 'Moss', solid: true, mine: 0.46, placeable: true, palette: ['#3e7250', '#4b825c', '#5b9568', '#336044'] },
-  { id: BASALT, name: 'Basalt', solid: true, mine: 0.9, placeable: true, palette: ['#353846', '#414557', '#4c5063', '#2b2e3a'] },
-  { id: CRYSTAL, name: 'Crystal', solid: true, mine: 0.8, placeable: true, palette: ['#58bfd6', '#77d6e4', '#a4eef4', '#3b96b4'] },
-  { id: AMBER, name: 'Amber', solid: true, mine: 0.7, placeable: true, palette: ['#c8792e', '#e59843', '#f6bd6b', '#a55a20'] },
-  { id: GLOW, name: 'Glow gem', solid: true, mine: 1.05, gem: true, palette: ['#1d5963', '#2b8d98', '#43e0e0', '#9bffff'] },
-  { id: RARE, name: 'Void gem', solid: true, mine: 1.25, gem: true, palette: ['#4b235c', '#873a93', '#e264f0', '#ffb9ff'] },
-  { id: LAVA, name: 'Lava', solid: false, mine: 0, hazard: true, palette: ['#c93a14', '#ea5a1e', '#ff8a32', '#8d250d'] },
-  { id: SPIKE, name: 'Void spike', solid: false, mine: 0, hazard: true, palette: ['#291c3f', '#46315f', '#b9a4e8', '#6a4f94'] },
-  { id: FRUIT, name: 'Blue fruit', solid: false, mine: 0, palette: ['#174d7d', '#2d8ac4', '#74e3ff', '#0e3559'] },
-  { id: BEDROCK, name: 'Voidstone', solid: true, mine: Infinity, palette: ['#181a24', '#232633', '#2e3141', '#11131b'] },
-  { id: FLOWER, name: 'Glow bloom', solid: false, mine: 0, decor: true, palette: ['#2f7a46', '#ff9de2', '#ffe58a', '#57b86a'] },
-  { id: TALLGRASS, name: 'Thistle', solid: false, mine: 0, decor: true, palette: ['#2f7a46', '#63b85a', '#8fd67a', '#244f38'] },
+  block(AIR, 'Air', null, { solid: false, hardness: Infinity }),
+  block(DIRT, 'Dirt', ['#6c4630', '#82563a', '#8e6040', '#543524'], { hardness: 0.32, placeable: true }),
+  block(GRASS, 'Turf', ['#6c4630', '#82563a', '#8e6040', '#543524'], { hardness: 0.3, drop: DIRT }),
+  block(STONE, 'Stone', ['#5a6270', '#69717f', '#78808d', '#464e5b'], { hardness: 0.78, placeable: true }),
+  block(MOSS, 'Moss', ['#3c7051', '#4a815d', '#5b9669', '#2f5c42'], { hardness: 0.5, placeable: true }),
+  block(BASALT, 'Basalt', ['#31343f', '#3e4252', '#4b4f60', '#262932'], { hardness: 1.05, placeable: true }),
+  block(CRYSTAL, 'Crystal', ['#55bdd4', '#74d5e2', '#a2edf2', '#3893b0'], { hardness: 0.86, placeable: true }),
+  block(AMBER, 'Amber', ['#c57732', '#e2953f', '#f6bc68', '#a15820'], { hardness: 0.74, placeable: true }),
+  block(GLOW, 'Glow gem', ['#1a5560', '#2a8a95', '#43e0e0', '#9bffff'], { hardness: 1.1, gem: true }),
+  block(RARE, 'Void gem', ['#472156', '#81388d', '#e264f0', '#ffb9ff'], { hardness: 1.3, gem: true }),
+  block(LAVA, 'Lava', ['#c0391a', '#e9581f', '#ff8a32', '#8a240d'], { solid: false, hardness: Infinity, hazard: true }),
+  block(SPIKE, 'Void spike', ['#271b3c', '#442e5c', '#b9a4e8', '#664c90'], { solid: false, hardness: Infinity, hazard: true }),
+  block(FRUIT, 'Blue fruit', ['#154a78', '#2b87c1', '#74e3ff', '#0d3357'], { solid: false, hardness: Infinity }),
+  block(BEDROCK, 'Voidstone', ['#161822', '#212431', '#2d3040', '#0f1118'], { hardness: Infinity }),
+  block(FLOWER, 'Glow bloom', ['#2c7544', '#ff9de2', '#ffe58a', '#55b467'], { solid: false, hardness: Infinity, decor: true }),
+  block(TALLGRASS, 'Thistle', ['#2c7544', '#61b658', '#8dd478', '#224c36'], { solid: false, hardness: Infinity, decor: true }),
 ];
 
-/** The six blocks the hotbar can place, numbered 1 to 6. */
+/** The six-slot build bar; slot N places HOTBAR[N - 1]. */
 export const HOTBAR = [DIRT, STONE, MOSS, BASALT, CRYSTAL, AMBER];
 
-/** Tiles that paint a sprite instead of a solid square. */
+/** Tiles drawn as a sprite over their cell instead of a filled square. */
 export const DECOR = new Set([FLOWER, TALLGRASS]);
 
 export const GEM_TOTAL = 12;
 export const GROUND_GEMS = 8;
 export const CEILING_GEMS = 4;
+export const DEEP_GEMS = 3;
 
 export const PLAYER = {
   width: 0.74,
@@ -73,10 +90,8 @@ export const PLAYER = {
   gravity: 31,
   maxFall: 22,
   reach: 5.4,
-  // The two forgiveness windows that separate a stiff platformer from a good one. Coyote time
-  // keeps a jump alive for a moment after leaving a ledge; the buffer remembers a jump pressed
-  // just before landing. Both work in either gravity because physics.js measures "ground" by
-  // gravityDir, not by the screen's down.
+  // Two forgiveness windows shared by both gravities: a jump pressed just after leaving a ledge
+  // still fires, and one pressed just before landing waits for the surface to arrive.
   coyote: 0.1,
   jumpBuffer: 0.15,
 };
@@ -92,8 +107,7 @@ export const ENERGY = {
 export const DAY_LENGTH = 150;
 export const SCORE = { perGem: 100, timeBase: 900, timeRate: 4 };
 
-/** Deep crystal caverns: the band the generator keeps open for its densest ore. */
+/** The deep band the generator keeps open for its crystal cavern, counted up from the floor. */
 export const CAVERN = { topFromBottom: 40, floorFromBottom: 12 };
 
 export const SEED_KEY = 'voxelflip-seed';
-export const BEST_KEY = 'voxelflip-best';

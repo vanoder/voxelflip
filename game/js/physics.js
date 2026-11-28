@@ -1,13 +1,10 @@
-// Axis-separated AABB physics in tile space. The same body works in both directions: gravityDir +1
-// pulls it down and lands it on tile tops, gravityDir -1 pulls it up, lands it on tile undersides,
-// and "jump" always means away from the surface the body is standing on.
-//
-// Only the tile grid is consulted; nothing here knows what the blocks look like. moveBody is a
-// pure-ish simulation step: give it a body and a frame of input, get back the events (jump, landing,
-// wall bump) that the presentation layer may want to turn into sound, dust or a screen shake.
+// Axis-separated AABB physics against the tile grid. Nothing here knows what a block looks like:
+// it asks world.solid(x, y) and reports what happened. The same code runs in both directions --
+// gravityDir +1 lands the body on tile tops, -1 lands it on tile undersides -- and a jump is always
+// away from whatever the boots are touching.
 import { PLAYER } from './config.js';
 
-const EPS = 0.0001;
+const SKIN = 0.0001;
 
 export function rectOverlap(a, b) {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
@@ -17,20 +14,19 @@ export function pointInRect(px, py, rect) {
   return px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height;
 }
 
+/** Does the body's box (inset by a hair) cover any solid tile? */
 export function overlapsSolid(world, body) {
-  const x0 = Math.floor(body.x + EPS);
-  const x1 = Math.floor(body.x + body.width - EPS);
-  const y0 = Math.floor(body.y + EPS);
-  const y1 = Math.floor(body.y + body.height - EPS);
+  const x0 = Math.floor(body.x + SKIN);
+  const x1 = Math.floor(body.x + body.width - SKIN);
+  const y0 = Math.floor(body.y + SKIN);
+  const y1 = Math.floor(body.y + body.height - SKIN);
   for (let y = y0; y <= y1; y += 1) {
-    for (let x = x0; x <= x1; x += 1) {
-      if (world.solid(x, y)) return true;
-    }
+    for (let x = x0; x <= x1; x += 1) if (world.solid(x, y)) return true;
   }
   return false;
 }
 
-/** Tiles the body's inset rectangle touches, used for lava, spikes, fruit and reach checks. */
+/** Every tile the body's inset box touches, for lava, spikes, fruit and scenery checks. */
 export function bodyTiles(world, body, inset = 0.08) {
   const tiles = [];
   const x0 = Math.floor(body.x + inset);
@@ -63,7 +59,7 @@ export function createBody(x, y, width, height) {
   };
 }
 
-/** True when a solid tile sits just past the body on the side gravity pulls toward. */
+/** A solid tile just past the body on the side gravity pulls toward. */
 export function checkGround(world, body) {
   const dir = body.gravityDir;
   const probe = dir > 0 ? body.y + body.height + 0.07 : body.y - 0.07;
@@ -74,18 +70,19 @@ export function checkGround(world, body) {
   return false;
 }
 
-function resolveX(world, body) {
+/** Push the body out of the first solid tile it overlaps horizontally. */
+function separateX(world, body) {
   const x0 = Math.floor(body.x);
-  const x1 = Math.floor(body.x + body.width - EPS);
+  const x1 = Math.floor(body.x + body.width - SKIN);
   const y0 = Math.floor(body.y + 0.02);
   const y1 = Math.floor(body.y + body.height - 0.02);
   for (let y = y0; y <= y1; y += 1) {
     for (let x = x0; x <= x1; x += 1) {
       if (!world.solid(x, y)) continue;
-      if (body.vx > 0) body.x = x - body.width - EPS;
-      else if (body.vx < 0) body.x = x + 1 + EPS;
-      // Standing still and overlapping (a block grew into the body): leave by the shorter side.
-      else body.x = body.x + body.width / 2 < x + 0.5 ? x - body.width - EPS : x + 1 + EPS;
+      if (body.vx > 0) body.x = x - body.width - SKIN;
+      else if (body.vx < 0) body.x = x + 1 + SKIN;
+      // No horizontal speed means a block appeared inside us; leave by the nearer edge.
+      else body.x = body.x + body.width / 2 < x + 0.5 ? x - body.width - SKIN : x + 1 + SKIN;
       body.vx = 0;
       return true;
     }
@@ -93,19 +90,18 @@ function resolveX(world, body) {
   return false;
 }
 
-function resolveY(world, body) {
+/** Push the body out of the first solid tile it overlaps vertically. */
+function separateY(world, body) {
   const x0 = Math.floor(body.x + 0.02);
   const x1 = Math.floor(body.x + body.width - 0.02);
   const y0 = Math.floor(body.y);
-  const y1 = Math.floor(body.y + body.height - EPS);
+  const y1 = Math.floor(body.y + body.height - SKIN);
   for (let y = y0; y <= y1; y += 1) {
     for (let x = x0; x <= x1; x += 1) {
       if (!world.solid(x, y)) continue;
-      if (body.vy > 0) body.y = y - body.height - EPS;
-      else if (body.vy < 0) body.y = y + 1 + EPS;
-      // Zero vertical speed means the world moved into the body, not the other way round: push
-      // the body out the short way so a block placed against it never traps it.
-      else body.y = body.y + body.height / 2 < y + 0.5 ? y - body.height - EPS : y + 1 + EPS;
+      if (body.vy > 0) body.y = y - body.height - SKIN;
+      else if (body.vy < 0) body.y = y + 1 + SKIN;
+      else body.y = body.y + body.height / 2 < y + 0.5 ? y - body.height - SKIN : y + 1 + SKIN;
       body.vy = 0;
       return;
     }
@@ -113,37 +109,34 @@ function resolveY(world, body) {
 }
 
 /**
- * Advance a body by dt seconds under its current gravity direction. `input` supplies a horizontal
- * target (-1, 0, 1), whether jump is held, and an optional edge-triggered jump. Returns events:
- * `jumped` when the forgiveness windows lined up, `landed` with the impact speed on touchdown, and
- * `bumped` when a wall stopped horizontal movement.
+ * One simulation step for a body under its current gravity. `input` carries a horizontal intent
+ * (-1, 0, 1) and whether jump is held; the jump edge itself is armed by player.js in jumpBuffer.
+ * Returns the events the presentation layer may want to voice: jumped, landed, bumped.
  */
 export function moveBody(world, body, dt, input) {
   const dir = body.gravityDir;
   const wasGrounded = body.onGround;
-  let bumped = false;
   let jumped = false;
 
-  // Horizontal: accelerate toward the target, or shed speed with friction when the stick is idle.
-  const accel = PLAYER.accel * (body.onGround ? 1 : 0.7);
+  // --- horizontal: accelerate toward the target, else shed speed with friction ---------------
+  const grip = body.onGround ? 1 : 0.7;
   if (input.move !== 0) {
-    const targetVX = input.move * PLAYER.speed;
-    body.vx += Math.sign(targetVX - body.vx) * Math.min(Math.abs(targetVX - body.vx), accel * dt);
+    const target = input.move * PLAYER.speed;
+    const delta = target - body.vx;
+    body.vx += Math.sign(delta) * Math.min(Math.abs(delta), PLAYER.accel * grip * dt);
     body.facing = input.move > 0 ? 1 : -1;
   } else {
-    const drop = Math.min(Math.abs(body.vx), PLAYER.friction * dt * (body.onGround ? 1 : 0.35));
-    body.vx -= Math.sign(body.vx) * drop;
+    const slowdown = Math.min(Math.abs(body.vx), PLAYER.friction * dt * grip);
+    body.vx -= Math.sign(body.vx) * slowdown;
   }
   body.vx = Math.max(-PLAYER.speed, Math.min(PLAYER.speed, body.vx));
 
-  // Vertical: gravity always pulls along gravityDir, including on the ceiling.
+  // --- vertical: gravity never changes sign except when the player flips it ------------------
   body.vy += PLAYER.gravity * dir * dt;
   body.vy = Math.max(-PLAYER.maxFall, Math.min(PLAYER.maxFall, body.vy));
 
-  // Jump buffer + coyote time. The buffer is armed by player.js on the key edge and survives up to
-  // 0.15 s, so a press just before touchdown still fires. Coyote keeps the ground test alive for
-  // 0.1 s after walking off a ledge. Both are measured in real seconds, so they feel identical
-  // whether the robot is standing on the floor or hanging under the island.
+  // Jump buffer (a press a hair early) meeting coyote time (a press a hair late). Both are in
+  // real seconds and both are measured by gravityDir, so they behave the same on the ceiling.
   if (body.jumpBuffer > 0 && body.coyote > 0) {
     body.vy = -PLAYER.jump * dir;
     body.coyote = 0;
@@ -154,8 +147,7 @@ export function moveBody(world, body, dt, input) {
     jumped = true;
   }
 
-  // Variable jump height, in both gravities: letting go while still rising toward the sky (or the
-  // floor) cuts the arc once, so a tap is a small hop and a hold is a full jump.
+  // Variable height: releasing jump early cuts the arc once, in either gravity.
   if (body.jumpCut && input.jumpHeld === false) {
     if (body.vy * dir < -2) body.vy *= 0.42;
     body.jumpCut = false;
@@ -167,27 +159,29 @@ export function moveBody(world, body, dt, input) {
   body.x = Math.max(0, Math.min(world.width - body.width, body.x));
   body.y = Math.max(0, Math.min(world.height - body.height, body.y));
 
-  bumped = resolveX(world, body);
-  // A miner should walk over a single turf step instead of stopping dead against it. "Over" is
-  // away from gravity, so the lift is downward when the robot is walking on the ceiling.
+  const bumped = separateX(world, body);
+
+  // Step assist: a single turf tile should be walked over, not stopped against. "Over" is the
+  // direction opposite gravity, which is upward on the floor and downward on the ceiling.
   if (bumped && body.onGround && input.move !== 0) {
-    const savedY = body.y;
-    const savedX = body.x;
+    const keepX = body.x;
+    const keepY = body.y;
     body.y -= body.gravityDir * 1.02;
     body.x += Math.sign(input.move) * 0.035;
     if (overlapsSolid(world, body)) {
-      body.y = savedY;
-      body.x = savedX;
+      body.x = keepX;
+      body.y = keepY;
     } else {
       body.onGround = false;
       body.vy = 0;
     }
   }
-  resolveY(world, body);
+
+  separateY(world, body);
 
   body.onGround = checkGround(world, body);
-  // Coyote is refreshed only while truly grounded, and never refilled by the jump itself: a press
-  // made in mid-air waits in the buffer for the landing rather than teleporting a second jump.
+  // Coyote only refills while genuinely grounded; a mid-air press waits in the buffer instead of
+  // granting a second jump on landing.
   body.coyote = body.onGround ? PLAYER.coyote : Math.max(0, body.coyote - dt);
   body.jumpBuffer = Math.max(0, body.jumpBuffer - dt);
 
@@ -195,7 +189,7 @@ export function moveBody(world, body, dt, input) {
   if (landed) body.squash = Math.min(1, Math.abs(body.vy) / PLAYER.maxFall + 0.25);
   body.airTime = body.onGround ? 0 : body.airTime + dt;
   body.squash -= Math.sign(body.squash) * Math.min(Math.abs(body.squash), dt * 4.5);
-
   body.walkPhase += Math.abs(body.vx) * dt * (body.onGround ? 1.6 : 0.4);
+
   return { jumped, landed, bumped };
 }

@@ -1,20 +1,23 @@
-// Deterministic randomness for VOXELFLIP: a small seeded generator, integer hashing for per-tile
-// texture variation, and layered value noise used by the terrain, the inverted island and the deep
-// crystal caverns. Nothing here touches Math.random or the clock, so a seed always replays exactly.
+// Deterministic randomness. Everything the world generator touches -- terrain, caves, the ceiling
+// island, ore -- comes from these functions and a seed, never from Math.random or the clock, so the
+// same number always rebuilds the same island.
+//
+// Three layers: a small seeded stream for decisions in sequence, an integer hash for per-tile
+// texture, and value/fBm/ridged noise for shapes that should look continuous.
 
-/** Mulberry32: 32 bits of state, fast, and good enough for a whole world. */
+/** Mulberry32. 32 bits of state, plenty for a single 200x96 world. */
 export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function random() {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
+  let state = seed >>> 0;
+  return function next() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** Integer hash in [0, 1) from a coordinate pair. Stable across runs and engines. */
+/** Stable pseudo-random number in [0, 1) for an integer coordinate pair. */
 export function hash01(x, y, seed) {
   let h = seed >>> 0;
   h = Math.imul(h ^ (x | 0), 0x27d4eb2d);
@@ -26,7 +29,7 @@ export function hash01(x, y, seed) {
   return (h >>> 0) / 4294967296;
 }
 
-/** A seed from any short string, so "voxelflip" and "VOXELFLIP" are repeatable worlds too. */
+/** FNV-1a over a short string, so a seed can be a word as well as a number. */
 export function seedFromText(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
@@ -40,67 +43,66 @@ export const clamp = (value, low, high) => (value < low ? low : value > high ? h
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smoothstep = (t) => t * t * (3 - 2 * t);
 
+/** Bilinear-interpolated value noise in [0, 1]. */
 export function valueNoise2(x, y, seed) {
   const x0 = Math.floor(x);
   const y0 = Math.floor(y);
-  const tx = smoothstep(x - x0);
-  const ty = smoothstep(y - y0);
-  const a = hash01(x0, y0, seed);
-  const b = hash01(x0 + 1, y0, seed);
-  const c = hash01(x0, y0 + 1, seed);
-  const d = hash01(x0 + 1, y0 + 1, seed);
-  return lerp(lerp(a, b, tx), lerp(c, d, tx), ty);
+  const fx = smoothstep(x - x0);
+  const fy = smoothstep(y - y0);
+  const top = lerp(hash01(x0, y0, seed), hash01(x0 + 1, y0, seed), fx);
+  const bottom = lerp(hash01(x0, y0 + 1, seed), hash01(x0 + 1, y0 + 1, seed), fx);
+  return lerp(top, bottom, fy);
 }
 
-/** Fractal value noise in [0, 1]. */
+/** Layered value noise, normalised back into [0, 1]. */
 export function fbm2(x, y, seed, octaves = 4, persistence = 0.5, lacunarity = 2) {
   let sum = 0;
+  let weight = 0;
   let amplitude = 1;
-  let total = 0;
-  let fx = x;
-  let fy = y;
+  let px = x;
+  let py = y;
   for (let i = 0; i < octaves; i += 1) {
-    sum += valueNoise2(fx, fy, (seed + i * 1013) >>> 0) * amplitude;
-    total += amplitude;
+    sum += valueNoise2(px, py, (seed + i * 1013) >>> 0) * amplitude;
+    weight += amplitude;
     amplitude *= persistence;
-    fx *= lacunarity;
-    fy *= lacunarity;
+    px *= lacunarity;
+    py *= lacunarity;
   }
-  return sum / total;
+  return sum / weight;
 }
 
-/** One-dimensional layered noise in [0, 1], for a skyline. */
+/** A one-dimensional skyline: fBm sampled along a thin horizontal band. */
 export function fbm1(x, seed, octaves = 4) {
   return fbm2(x, 17.31, seed, octaves);
 }
 
 /**
- * Ridged multifractal noise: folds value noise at its midpoint so the crests become sharp ridges.
- * Used for the two far mountain bands and for the crystal cavern's jagged ceiling.
+ * Ridged multifractal: fold value noise around its midpoint and square the result, which turns
+ * smooth blobs into sharp crests. Mountains and torn cave ceilings both use it.
  */
 export function ridged2(x, y, seed, octaves = 4) {
   let sum = 0;
+  let weight = 0;
   let amplitude = 1;
-  let total = 0;
-  let fx = x;
-  let fy = y;
+  let px = x;
+  let py = y;
   for (let i = 0; i < octaves; i += 1) {
-    const n = 1 - Math.abs(valueNoise2(fx, fy, (seed + i * 719) >>> 0) * 2 - 1);
-    sum += n * n * amplitude;
-    total += amplitude;
+    const folded = 1 - Math.abs(valueNoise2(px, py, (seed + i * 719) >>> 0) * 2 - 1);
+    sum += folded * folded * amplitude;
+    weight += amplitude;
     amplitude *= 0.55;
-    fx *= 2.03;
-    fy *= 2.03;
+    px *= 2.03;
+    py *= 2.03;
   }
-  return sum / total;
+  return sum / weight;
 }
 
-/** A seeded pick from an array. */
-export function pick(random, values) {
-  return values[Math.floor(random() * values.length) % values.length];
-}
-
-/** True with probability p, using a coordinate hash so the answer never flickers. */
+/** True with probability p, decided by the coordinate so it never flickers between frames. */
 export function chance(x, y, seed, p) {
   return hash01(x, y, seed) < p;
+}
+
+/** A random element of an array, driven by a seeded stream. */
+export function pick(random, values) {
+  return values[Math.min(values.length - 1, Math.floor(random() * values.length))];
 }
