@@ -1,6 +1,6 @@
-[![built on make.fun](https://img.shields.io/badge/built%20on-make.fun-blue)](https://make.fun)
-[![competition](https://img.shields.io/badge/make.fun-make--minecraft--01-purple)](https://make.fun/bounty/make-minecraft-01)
-[![license MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/vanoder/voxelflip/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/vanoder/voxelflip/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
 # VoxelFlip
 
