@@ -1,6 +1,9 @@
 // VOXELFLIP's tuning and vocabulary in one place. A tile is the unit of length in simulation and
 // collision; TILE only enters when painting. Gravity normal is +1 (down), flipped is -1 (up).
-
+//
+// Two kinds of tile live here: bodies and decoration. Decoration (flowers, tall grass) shares the
+// grid but never blocks a body and can never be mined, so it is pure scenery that the generator can
+// sprinkle on any turf without changing how the level reads or plays.
 export const STEP = 1 / 60;
 export const VIEW = { width: 1280, height: 720 };
 export const TILE = 24;
@@ -21,11 +24,15 @@ export const LAVA = 10;
 export const SPIKE = 11;
 export const FRUIT = 12;
 export const BEDROCK = 13;
+export const FLOWER = 14;
+export const TALLGRASS = 15;
 
 /**
  * Every tile kind: its name, base colours, whether it stops the body, how long it takes to mine,
  * what it leaves in the pack, and whether it glows in the dark. `placeable` tiles fill the six-slot
- * hotbar; gem tiles are the win condition and are never carried as building material.
+ * hotbar; gem tiles are the win condition and are never carried as building material. Decorations
+ * are marked `decor` so the renderer knows to draw them as sprites over their own column and the
+ * simulation knows to walk straight through them.
  */
 export const BLOCKS = [
   { id: AIR, name: 'Air', solid: false, mine: 0, palette: null },
@@ -42,10 +49,15 @@ export const BLOCKS = [
   { id: SPIKE, name: 'Void spike', solid: false, mine: 0, hazard: true, palette: ['#291c3f', '#46315f', '#b9a4e8', '#6a4f94'] },
   { id: FRUIT, name: 'Blue fruit', solid: false, mine: 0, palette: ['#174d7d', '#2d8ac4', '#74e3ff', '#0e3559'] },
   { id: BEDROCK, name: 'Voidstone', solid: true, mine: Infinity, palette: ['#181a24', '#232633', '#2e3141', '#11131b'] },
+  { id: FLOWER, name: 'Glow bloom', solid: false, mine: 0, decor: true, palette: ['#2f7a46', '#ff9de2', '#ffe58a', '#57b86a'] },
+  { id: TALLGRASS, name: 'Thistle', solid: false, mine: 0, decor: true, palette: ['#2f7a46', '#63b85a', '#8fd67a', '#244f38'] },
 ];
 
 /** The six blocks the hotbar can place, numbered 1 to 6. */
 export const HOTBAR = [DIRT, STONE, MOSS, BASALT, CRYSTAL, AMBER];
+
+/** Tiles that paint a sprite instead of a solid square. */
+export const DECOR = new Set([FLOWER, TALLGRASS]);
 
 export const GEM_TOTAL = 12;
 export const GROUND_GEMS = 8;
@@ -61,8 +73,12 @@ export const PLAYER = {
   gravity: 31,
   maxFall: 22,
   reach: 5.4,
+  // The two forgiveness windows that separate a stiff platformer from a good one. Coyote time
+  // keeps a jump alive for a moment after leaving a ledge; the buffer remembers a jump pressed
+  // just before landing. Both work in either gravity because physics.js measures "ground" by
+  // gravityDir, not by the screen's down.
   coyote: 0.1,
-  jumpBuffer: 0.12,
+  jumpBuffer: 0.15,
 };
 
 export const ENERGY = {
@@ -75,6 +91,9 @@ export const ENERGY = {
 
 export const DAY_LENGTH = 150;
 export const SCORE = { perGem: 100, timeBase: 900, timeRate: 4 };
+
+/** Deep crystal caverns: the band the generator keeps open for its densest ore. */
+export const CAVERN = { topFromBottom: 40, floorFromBottom: 12 };
 
 export const SEED_KEY = 'voxelflip-seed';
 export const BEST_KEY = 'voxelflip-best';

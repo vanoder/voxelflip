@@ -3,8 +3,8 @@
 import { GEM_TOTAL, SCORE, VIEW } from './config.js';
 import { LOSS_TEXT } from './game.js';
 
-const START_BUTTON = { x: VIEW.width / 2 - 160, y: 352, w: 320, h: 56 };
-const TITLE_NEW_BUTTON = { x: VIEW.width / 2 - 104, y: 440, w: 208, h: 34 };
+const START_BUTTON = { x: VIEW.width / 2 - 160, y: 336, w: 320, h: 56 };
+const TITLE_NEW_BUTTON = { x: VIEW.width / 2 - 122, y: 452, w: 244, h: 34 };
 // The two end-screen buttons share one row and are centred as a pair: 310 + 12 + 150 = 472.
 const END_PRIMARY = { x: VIEW.width / 2 - 236, y: 508, w: 310, h: 50 };
 const END_SECONDARY = { x: VIEW.width / 2 + 86, y: 508, w: 150, h: 50 };
@@ -167,13 +167,27 @@ function drawTitle(ctx, game, clock) {
   const hoverPulse = 0.5 + 0.5 * Math.sin(clock * 3);
   ctx.fillStyle = `rgba(126,243,255,${0.2 + hoverPulse * 0.15})`;
   ctx.font = 'bold 9px "Courier New", monospace';
-  ctx.fillText('THE GLOW GEMS ARE YOUR ONLY KEY', VIEW.width / 2, 334);
+  ctx.fillText('THE GLOW GEMS ARE YOUR ONLY KEY', VIEW.width / 2, 324);
   button(ctx, START_BUTTON, 'CLICK TO START', true, clock);
   const smallPulse = 0.5 + 0.5 * Math.sin(clock * 3);
   ctx.fillStyle = `rgba(180,235,245,${0.45 + smallPulse * 0.3})`;
   ctx.font = '9px "Courier New", monospace';
-  ctx.fillText('LEFT CLICK ANYWHERE  ·  OR PRESS F IN A RUN TO FLIP', VIEW.width / 2, 428);
-  button(ctx, TITLE_NEW_BUTTON, `NEW WORLD  ·  SEED ${game.seed}`, false, clock);
+  ctx.fillText('LEFT CLICK ANYWHERE  ·  OR PRESS F IN A RUN TO FLIP', VIEW.width / 2, 408);
+
+  // The seed is the identity of this world, so the title names it plainly: the same number typed
+  // into ?seed= brings back exactly this island, turf flowers and deep caverns included.
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(130,175,200,0.5)';
+  ctx.font = '8px "Courier New", monospace';
+  ctx.fillText('WORLD SEED', VIEW.width / 2, 428);
+  ctx.fillStyle = 'rgba(198,248,255,0.88)';
+  ctx.font = 'bold 13px "Courier New", monospace';
+  ctx.fillText(String(game.seed).padStart(10, '0'), VIEW.width / 2, 444);
+
+  button(ctx, TITLE_NEW_BUTTON, `NEW WORLD  [N]`, false, clock);
+  ctx.fillStyle = 'rgba(150,195,215,0.42)';
+  ctx.font = '8px "Courier New", monospace';
+  ctx.fillText('NEW WORLD ROLLS A FRESH SEED — OR CLICK THE BUTTON', VIEW.width / 2, 498);
   ctx.restore();
 
   // Instruction strip.

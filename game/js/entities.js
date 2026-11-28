@@ -1,9 +1,19 @@
-// Short-lived effects: block chips, flip sparks, gem glitter, and the little rising labels that
-// announce a pickup. Positions are in tile space so the camera moves them with the world.
+// Short-lived effects: block chips, flip sparks, gem glitter, landing dust, and the little rising
+// labels that announce a pickup. Positions are in tile space so the camera moves them with the
+// world. Effects are cosmetic and never queried by the rules, which lets this module stay generous
+// with detail; a hard cap keeps a long mining session from growing the array without bound.
 import { hash01 } from './noise.js';
+
+const MAX_PARTICLES = 480;
 
 export function createEffects() {
   return { particles: [], floaters: [] };
+}
+
+function trim(effects) {
+  if (effects.particles.length > MAX_PARTICLES) {
+    effects.particles.splice(0, effects.particles.length - MAX_PARTICLES);
+  }
 }
 
 export function spawnParticles(effects, x, y, color, count, options = {}) {
@@ -33,6 +43,7 @@ export function spawnParticles(effects, x, y, color, count, options = {}) {
       rotation: Math.random() * Math.PI,
     });
   }
+  trim(effects);
 }
 
 export function spawnBlockChips(effects, tx, ty, palette, count = 8) {
@@ -49,6 +60,46 @@ export function spawnBlockChips(effects, tx, ty, palette, count = 8) {
       size: 0.08 + Math.random() * 0.16,
       color,
       spin: (Math.random() - 0.5) * 14,
+      rotation: Math.random() * Math.PI,
+    });
+  }
+  trim(effects);
+}
+
+/** A ring of dust under the boots, thrown away from whichever surface the robot just hit. */
+export function spawnLandingDust(effects, x, y, dir, power = 1) {
+  for (let i = 0; i < 9; i += 1) {
+    const side = i % 2 === 0 ? -1 : 1;
+    effects.particles.push({
+      x: x + (Math.random() - 0.5) * 0.5,
+      y,
+      vx: side * (1.2 + Math.random() * 2.6) * power,
+      vy: -dir * (0.4 + Math.random() * 1.4),
+      gravity: 6 * dir,
+      life: 0.22 + Math.random() * 0.3,
+      maxLife: 0.52,
+      size: 0.05 + Math.random() * 0.09,
+      color: i % 3 === 0 ? '#cfe4e8' : '#8fa4a8',
+      spin: 0,
+      rotation: 0,
+    });
+  }
+}
+
+/** Leaves and petals shaken loose when the robot pushes through a flower or clump of thistle. */
+export function spawnDecorRustle(effects, x, y, palette) {
+  for (let i = 0; i < 5; i += 1) {
+    effects.particles.push({
+      x: x + (Math.random() - 0.5) * 0.8,
+      y: y + 0.1 + Math.random() * 0.5,
+      vx: (Math.random() - 0.5) * 1.6,
+      vy: -0.4 - Math.random() * 0.9,
+      gravity: 1.6,
+      life: 0.5 + Math.random() * 0.4,
+      maxLife: 0.9,
+      size: 0.035 + Math.random() * 0.05,
+      color: palette[i % palette.length],
+      spin: (Math.random() - 0.5) * 3,
       rotation: Math.random() * Math.PI,
     });
   }
@@ -72,6 +123,7 @@ export function spawnFlipSparks(effects, x, y, dir) {
       rotation: 0,
     });
   }
+  trim(effects);
 }
 
 export function spawnGemGlitter(effects, x, y, rare) {
@@ -93,6 +145,29 @@ export function spawnGemGlitter(effects, x, y, rare) {
       rotation: 0,
     });
   }
+  trim(effects);
+}
+
+/** The portal waking up: a tall column of light shot upward and a slow outer ring. */
+export function spawnPortalBurst(effects, x, y) {
+  spawnParticles(effects, x, y, '#9bffff', 44, { speed: 8, gravity: -4, life: 1.4 });
+  for (let i = 0; i < 18; i += 1) {
+    const angle = (i / 18) * Math.PI * 2;
+    effects.particles.push({
+      x,
+      y: y - 1.2,
+      vx: Math.cos(angle) * 5.2,
+      vy: Math.sin(angle) * 2.4 - 1.8,
+      gravity: -1,
+      life: 1.1 + Math.random() * 0.8,
+      maxLife: 1.9,
+      size: 0.06 + Math.random() * 0.1,
+      color: i % 3 === 0 ? '#ffffff' : '#7ef3ff',
+      spin: 0,
+      rotation: 0,
+    });
+  }
+  trim(effects);
 }
 
 export function spawnFloater(effects, text, x, y, color = '#ffffff') {

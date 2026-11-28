@@ -1,9 +1,15 @@
 // The rules of a VOXELFLIP run: one world, one robot, twelve gems, a gravity direction, energy,
 // a six-slot pack, a portal that wakes when the last gem is taken, lava and void spikes that end the
 // run. Rendering and input live elsewhere; this module only decides what is true.
+//
+// Two threads run through the rules: the vertical journey (down through the caves, then up to the
+// inverted island) and the flip economy (each flip costs a third of the charge; blue fruit buys it
+// back). New in this pass: landings and jumps are surfaced as events so the world reacts, pushing
+// through flowers rustles them, and finding the deep crystal cavern earns a one-time banner.
 import {
   AIR,
   BLOCKS,
+  CAVERN,
   DIRT,
   ENERGY,
   GEM_TOTAL,
@@ -18,7 +24,18 @@ import {
   FRUIT,
   VIEW,
 } from './config.js';
-import { createEffects, spawnBlockChips, spawnFloater, spawnFlipSparks, spawnGemGlitter, spawnParticles, updateEffects } from './entities.js';
+import {
+  createEffects,
+  spawnBlockChips,
+  spawnDecorRustle,
+  spawnFloater,
+  spawnFlipSparks,
+  spawnGemGlitter,
+  spawnLandingDust,
+  spawnParticles,
+  spawnPortalBurst,
+  updateEffects,
+} from './entities.js';
 import { addEnergy, createPlayer, energySpent, flipPlayer, updatePlayer } from './player.js';
 import { bodyTiles, rectOverlap } from './physics.js';
 import { createWorld } from './world.js';
@@ -61,12 +78,14 @@ export function createGame(seed) {
     score: 0,
     timeBonus: 0,
     reason: '',
-    stats: { mined: 0, placed: 0, flips: 0, fruit: 0 },
+    stats: { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0 },
     sound: () => {},
     flipLock: 0,
     flipFlash: 0,
     titleTime: 0,
     lastStep: 0,
+    decorCooldown: 0,
+    deepSeen: false,
   };
   newWorld(game, seed);
   return game;
@@ -98,9 +117,12 @@ export function newWorld(game, seed) {
   game.reason = '';
   game.flipLock = 0;
   game.flipFlash = 0;
-  game.stats = { mined: 0, placed: 0, flips: 0, fruit: 0 };
+  game.stats = { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0 };
   game.message = { text: '', sub: '', life: 0 };
   game.aim = { tileX: -1, tileY: -1, id: AIR, inReach: false, canMine: false, canPlace: false };
+  game.decorCooldown = 0;
+  game.deepSeen = false;
+  game.lastStep = 0;
   snapCamera(game);
 }
 
@@ -178,6 +200,7 @@ export function updateGame(game, dt, input) {
   game.flipLock = Math.max(0, game.flipLock - dt);
   game.flipFlash = Math.max(0, game.flipFlash - dt * 1.9);
   game.shake = Math.max(0, game.shake - dt * 1.7);
+  game.decorCooldown = Math.max(0, game.decorCooldown - dt);
 
   if (input.restartPressed) {
     restartRun(game);
@@ -198,8 +221,9 @@ export function updateGame(game, dt, input) {
     game.sound('click');
   }
 
-  updatePlayer(game.world, game.player, dt, input);
+  const motion = updatePlayer(game.world, game.player, dt, input);
   playFootsteps(game);
+  reactToMotion(game, motion);
 
   // Camera follows the robot's chest with a soft lag, then clamps to the world.
   const p = game.player;
@@ -213,10 +237,23 @@ export function updateGame(game, dt, input) {
   updateMining(game, dt, input.mineHeld);
   if (input.placePressed) tryPlace(game);
   checkTouchables(game);
+  checkDeepCavern(game);
   checkGoal(game);
   updateEffects(game.effects, dt);
 
   if (game.message.life > 0) game.message.life = Math.max(0, game.message.life - dt);
+}
+
+/** Turn a physics event into dust, shake and a sound. */
+function reactToMotion(game, motion) {
+  const p = game.player;
+  if (motion.landed) {
+    const strength = Math.min(1, Math.abs(p.vy) / 14 + 0.3);
+    spawnLandingDust(game.effects, p.x + p.width / 2, p.gravityDir > 0 ? p.y + p.height : p.y, p.gravityDir, strength);
+    game.sound('land');
+    if (strength > 0.7) game.shake = Math.max(game.shake, 0.16);
+  }
+  if (motion.jumped) game.sound('jump');
 }
 
 function playFootsteps(game) {
@@ -239,7 +276,8 @@ function updateAim(game, mouse) {
   const inReach = distance <= PLAYER.reach;
   const id = game.world.get(tileX, tileY);
   const tile = { x: tileX + 0.06, y: tileY + 0.06, width: 0.88, height: 0.88 };
-  const canPlace = inReach && id === AIR && packCount(game) > 0 && !rectOverlap(game.player, tile);
+  const emptyEnough = id === AIR || Boolean(BLOCKS[id]?.decor);
+  const canPlace = inReach && emptyEnough && packCount(game) > 0 && !rectOverlap(game.player, tile);
   game.aim = {
     tileX,
     tileY,
@@ -286,6 +324,8 @@ function breakBlock(game, tx, ty) {
   if (def.gem) {
     game.gems += 1;
     if (id === RARE) game.rareGems += 1;
+    const deep = game.worldData.gems.some((gem) => !gem.rare && gem.deep && gem.x === tx && gem.y === ty);
+    if (deep) game.stats.deepGems += 1;
     spawnGemGlitter(game.effects, tx + 0.5, ty + 0.5, id === RARE);
     spawnFloater(game.effects, id === RARE ? '+1 VOID GEM' : '+1 GLOW GEM', tx + 0.5, ty - 0.1, id === RARE ? '#ffb9ff' : '#9bffff');
     game.sound(id === RARE ? 'rare' : 'gem');
@@ -317,10 +357,6 @@ function tryPlace(game) {
   const def = BLOCKS[id];
   spawnBlockChips(game.effects, aim.tileX, aim.tileY, def.palette, 5);
   game.sound('place');
-  if (game.world.get(aim.tileX, aim.tileY) === id) {
-    const nearGem = game.worldData.gems.some((gem) => Math.abs(gem.x - aim.tileX) + Math.abs(gem.y - aim.tileY) < 4);
-    if (nearGem) spawnFloater(game.effects, 'PLACED', aim.tileX + 0.5, aim.tileY - 0.2, '#d8f4ff');
-  }
 }
 
 function tryFlip(game) {
@@ -365,7 +401,26 @@ function checkTouchables(game) {
       spawnFloater(game.effects, '+ENERGY', tile.x + 0.5, tile.y - 0.2, '#8cecff');
       game.sound('fruit');
     }
+    const def = BLOCKS[tile.id];
+    if (def?.decor && game.decorCooldown <= 0) {
+      spawnDecorRustle(game.effects, tile.x + 0.5, tile.y + 0.6, def.palette);
+      game.decorCooldown = 0.35;
+    }
   }
+}
+
+/** A single banner the first time the robot drops into the crystal cavern band. */
+function checkDeepCavern(game) {
+  if (game.deepSeen) return;
+  const cavernTop = game.world.height - CAVERN.topFromBottom;
+  if (game.player.y + game.player.height / 2 < cavernTop) return;
+  game.deepSeen = true;
+  game.message = {
+    text: 'CRYSTAL CAVERN',
+    sub: 'The walls glitter down here — three glow gems are buried in the deep',
+    life: 5,
+  };
+  game.sound('rare');
 }
 
 function checkGoal(game) {
@@ -381,7 +436,7 @@ function openPortal(game) {
   game.portalPulse = 0;
   const d = game.worldData;
   game.portal = { ...d.portal, width: 2.1, height: 3.1 };
-  spawnParticles(game.effects, d.portal.x, d.portal.y + 1.5, '#9bffff', 40, { speed: 8, gravity: -4, life: 1.4 });
+  spawnPortalBurst(game.effects, d.portal.x, d.portal.y + 1.5);
   game.sound('portal');
   game.shake = 0.8;
   game.message = { text: 'PORTAL AWAKE', sub: 'All twelve gems found — return to the surface', life: 6 };

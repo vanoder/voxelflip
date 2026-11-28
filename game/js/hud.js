@@ -1,6 +1,10 @@
 // The heads-up display of a run: gem progress, the flip-charge meter, a side-of-the-world gauge
 // with depth or altitude, the six-slot hotbar with live counts, a portal compass, the clock, and
 // short banners. The HUD is painted in screen space after the shaken world.
+//
+// When the twelfth gem wakes the portal, the compass grows a small arrow that points at the portal
+// from wherever the player is, plus an edge chevron while it is off screen. That turns "return to
+// the surface" from a memory test into a direction you can follow.
 import {
   BLOCKS,
   ENERGY,
@@ -48,6 +52,22 @@ function timeText(seconds) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+/** A small filled chevron rotated to a screen-space angle, used by the portal compass. */
+function directionArrow(ctx, x, y, angle, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(8, 0);
+  ctx.lineTo(-5, -5.5);
+  ctx.lineTo(-2.5, 0);
+  ctx.lineTo(-5, 5.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 export function drawHud(ctx, game, clock) {
   const p = game.player;
   const world = game.worldData;
@@ -77,6 +97,13 @@ export function drawHud(ctx, game, clock) {
   ctx.fillStyle = need === 0 ? '#8dffcf' : 'rgba(170,205,220,0.5)';
   ctx.font = '9px "Courier New", monospace';
   ctx.fillText(need === 0 ? 'PORTAL AWAKE' : `${need} TO THE PORTAL`, 136, 72);
+  if (game.stats.deepGems > 0) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(140,236,255,0.55)';
+    ctx.font = '8px "Courier New", monospace';
+    ctx.fillText(`DEEP ${game.stats.deepGems}/3`, 276, 90);
+    ctx.textAlign = 'left';
+  }
 
   for (let i = 0; i < GEM_TOTAL; i += 1) {
     const rare = i >= GROUND_GEMS;
@@ -133,7 +160,7 @@ export function drawHud(ctx, game, clock) {
   ctx.fillText('SKY', railX + 8, railY + 17);
   ctx.fillText('FLOOR', railX + railW - 12, railY + 17);
 
-  // --- flip charge ----------------------------------------------------------------
+  // --- flip charge ---------------------------------------------------------------
   panel(ctx, 22, 188, 268, 56);
   label(ctx, 'FLIP CHARGE', 36, 205, 'rgba(170,205,225,0.66)', 8);
   ctx.textAlign = 'right';
@@ -200,7 +227,7 @@ export function drawHud(ctx, game, clock) {
   ctx.font = '8px "Courier New", monospace';
   ctx.fillText(`SEED ${game.seed}`, VIEW.width - 244, 66);
 
-  // --- portal compass ------------------------------------------------------------
+  // --- portal compass + direction arrow ------------------------------------------
   if (game.portalOpen) {
     const px = game.portal.x;
     const py = game.portal.y + game.portal.height / 2;
@@ -211,15 +238,16 @@ export function drawHud(ctx, game, clock) {
     const onScreen = screenX > 40 && screenX < VIEW.width - 40;
     const panelX = VIEW.width / 2 - 116;
     panel(ctx, panelX, 18, 232, 46, 'rgba(130,255,235,0.7)');
+    directionArrow(ctx, panelX + 20, 41, Math.atan2(dy, dx), 'rgba(126,243,255,0.95)');
     ctx.fillStyle = '#b9fff4';
     ctx.font = 'bold 11px "Courier New", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('PORTAL OPEN', VIEW.width / 2, 35);
+    ctx.fillText('PORTAL OPEN', VIEW.width / 2 + 8, 35);
     ctx.fillStyle = 'rgba(200,250,255,0.75)';
     ctx.font = '9px "Courier New", monospace';
     const vertical = dy < -2 ? 'ABOVE YOU' : dy > 2 ? 'BELOW YOU' : 'LEVEL WITH YOU';
     const dir = onScreen ? vertical : dx < 0 ? '◀ WEST' : 'EAST ▶';
-    ctx.fillText(`${dir}  ·  ${dist} m`, VIEW.width / 2, 51);
+    ctx.fillText(`${dir}  ·  ${dist} m`, VIEW.width / 2 + 8, 51);
     // edge arrow
     if (!onScreen) {
       const arrowX = dx < 0 ? 18 : VIEW.width - 18;
@@ -299,7 +327,7 @@ export function drawHud(ctx, game, clock) {
     const id = game.aim.id;
     if (id !== 0) {
       const def = BLOCKS[id];
-      const text = def.gem ? `${def.name.toUpperCase()} — MINE IT` : def.name.toUpperCase();
+      const text = def.decor ? `${def.name.toUpperCase()} — SCENERY` : def.gem ? `${def.name.toUpperCase()} — MINE IT` : def.name.toUpperCase();
       const mx = game.aim.tileX * TILE - game.camera.x + TILE / 2;
       const my = game.aim.tileY * TILE - game.camera.y - 7;
       ctx.textAlign = 'center';
@@ -308,7 +336,15 @@ export function drawHud(ctx, game, clock) {
       ctx.fillStyle = 'rgba(5,10,18,0.72)';
       roundRect(ctx, mx - width / 2, my - 11, width, 15, 3);
       ctx.fill();
-      ctx.fillStyle = def.gem ? '#9bffff' : id === LAVA ? '#ff9b69' : id === SPIKE ? '#d9c2ff' : 'rgba(220,240,250,0.8)';
+      ctx.fillStyle = def.decor
+        ? '#9fe0a0'
+        : def.gem
+          ? '#9bffff'
+          : id === LAVA
+            ? '#ff9b69'
+            : id === SPIKE
+              ? '#d9c2ff'
+              : 'rgba(220,240,250,0.8)';
       ctx.fillText(text, mx, my);
     }
   }

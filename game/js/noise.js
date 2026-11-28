@@ -1,6 +1,8 @@
 // Deterministic randomness for VOXELFLIP: a small seeded generator, integer hashing for per-tile
-// texture variation, and layered value noise used by the terrain and the inverted island.
+// texture variation, and layered value noise used by the terrain, the inverted island and the deep
+// crystal caverns. Nothing here touches Math.random or the clock, so a seed always replays exactly.
 
+/** Mulberry32: 32 bits of state, fast, and good enough for a whole world. */
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function random() {
@@ -12,6 +14,7 @@ export function mulberry32(seed) {
   };
 }
 
+/** Integer hash in [0, 1) from a coordinate pair. Stable across runs and engines. */
 export function hash01(x, y, seed) {
   let h = seed >>> 0;
   h = Math.imul(h ^ (x | 0), 0x27d4eb2d);
@@ -21,6 +24,16 @@ export function hash01(x, y, seed) {
   h = Math.imul(h, 0xc2b2ae35);
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
+}
+
+/** A seed from any short string, so "voxelflip" and "VOXELFLIP" are repeatable worlds too. */
+export function seedFromText(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
 }
 
 export const clamp = (value, low, high) => (value < low ? low : value > high ? high : value);
@@ -61,7 +74,33 @@ export function fbm1(x, seed, octaves = 4) {
   return fbm2(x, 17.31, seed, octaves);
 }
 
+/**
+ * Ridged multifractal noise: folds value noise at its midpoint so the crests become sharp ridges.
+ * Used for the two far mountain bands and for the crystal cavern's jagged ceiling.
+ */
+export function ridged2(x, y, seed, octaves = 4) {
+  let sum = 0;
+  let amplitude = 1;
+  let total = 0;
+  let fx = x;
+  let fy = y;
+  for (let i = 0; i < octaves; i += 1) {
+    const n = 1 - Math.abs(valueNoise2(fx, fy, (seed + i * 719) >>> 0) * 2 - 1);
+    sum += n * n * amplitude;
+    total += amplitude;
+    amplitude *= 0.55;
+    fx *= 2.03;
+    fy *= 2.03;
+  }
+  return sum / total;
+}
+
 /** A seeded pick from an array. */
 export function pick(random, values) {
   return values[Math.floor(random() * values.length) % values.length];
+}
+
+/** True with probability p, using a coordinate hash so the answer never flickers. */
+export function chance(x, y, seed, p) {
+  return hash01(x, y, seed) < p;
 }

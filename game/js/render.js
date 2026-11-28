@@ -1,14 +1,18 @@
 // Canvas painting for VOXELFLIP. Everything is drawn in code: the sky changes with the day clock,
-// ridges and clouds parallax behind the terrain, every tile gets bevels and texture, gems and lava
-// are animated, the robot is a little box-built miner, and the portal is a ring of live light.
+// four mountain bands and two cloud layers parallax behind the terrain, every solid tile gets
+// bevels, texture and directional face shading, turf decorations sway, gems and lava are animated,
+// the crystal cavern glitters in the dark, the robot is a little box-built miner, and the portal is
+// a ring of live light. A gentle vignette closes the frame without swallowing the corners.
 import {
   AIR,
   AMBER,
   BASALT,
   BEDROCK,
   BLOCKS,
+  CAVERN,
   CRYSTAL,
   DIRT,
+  FLOWER,
   FRUIT,
   GLOW,
   GRASS,
@@ -17,10 +21,11 @@ import {
   RARE,
   SPIKE,
   STONE,
+  TALLGRASS,
   TILE,
   VIEW,
 } from './config.js';
-import { hash01 } from './noise.js';
+import { hash01, ridged2 } from './noise.js';
 import { drawHud } from './hud.js';
 import { drawScreen } from './screens.js';
 
@@ -134,7 +139,7 @@ export function createRenderer(canvas) {
     ];
     const horizon = surfaceAtCenter * TILE - game.camera.y;
     drawSkyDebris(game, horizon, day, clock);
-    drawRidges(game, horizon, day, twilight);
+    drawMountains(game, horizon, day, twilight);
 
     if (horizon < VIEW.height) {
       const dark = ctx.createLinearGradient(0, Math.max(0, horizon - 10), 0, VIEW.height);
@@ -316,37 +321,58 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawRidges(game, horizon, day, twilight) {
-    if (horizon < -160) return;
-    const layers = [
-      { parallax: 0.05, amp: 120, base: 70, color: mixRgba('#182037', '#6a8fa0', day, 0.75), seed: game.seed + 5 },
-      { parallax: 0.11, amp: 90, base: 30, color: mixRgba('#101627', '#466b78', day, 0.9), seed: game.seed + 12 },
+  /**
+   * Four mountain bands, far to near. The two new distant bands sit high above the near ridges,
+   * move at a fifth of the camera speed and wash toward the sky colour, which is what makes the
+   * world read as deep rather than as a hillside behind a wall. All four share one silhouette
+   * function, sampled through ridged noise so the peaks stay sharp when they scroll.
+   */
+  function drawMountains(game, horizon, day, twilight) {
+    if (horizon < -220) return;
+    const bands = [
+      { parallax: 0.016, amp: 148, base: 196, freq: 0.62, color: mixRgba('#2b3f5c', '#9dbcc8', day, 0.24), seed: game.seed + 201 },
+      { parallax: 0.031, amp: 126, base: 142, freq: 0.88, color: mixRgba('#22344c', '#86a8b8', day, 0.34), seed: game.seed + 211 },
+      { parallax: 0.068, amp: 112, base: 72, freq: 1.22, color: mixRgba('#182037', '#6a8fa0', day, 0.72), seed: game.seed + 5 },
+      { parallax: 0.132, amp: 88, base: 28, freq: 1.7, color: mixRgba('#101627', '#466b78', day, 0.92), seed: game.seed + 12 },
     ];
     ctx.save();
-    for (const layer of layers) {
+    for (const band of bands) {
+      const step = band.parallax < 0.05 ? 36 : 24;
+      const profile = [];
+      for (let x = 0; x <= VIEW.width + step; x += step) {
+        const wx = (x + game.camera.x * band.parallax) / 220;
+        const ridge = ridged2(wx * band.freq, band.seed * 0.013, band.seed, 4);
+        const roll = Math.sin(wx * 1.7 + band.seed) * 0.08;
+        profile.push({ x, peak: horizon - band.base - (ridge + roll) * band.amp });
+      }
       ctx.beginPath();
       ctx.moveTo(0, VIEW.height);
-      for (let x = 0; x <= VIEW.width + 24; x += 24) {
-        const wx = (x + game.camera.x * layer.parallax) / 220;
-        const n = hash01(Math.floor(wx * 3), layer.seed, 11) * 0.4 + Math.sin(wx * 1.7) * 0.3 + Math.sin(wx * 0.53) * 0.3;
-        const peak = horizon - layer.base - n * layer.amp;
-        ctx.lineTo(x, peak);
-      }
+      ctx.lineTo(profile[0].x, profile[0].peak);
+      for (const point of profile) ctx.lineTo(point.x, point.peak);
       ctx.lineTo(VIEW.width, VIEW.height);
       ctx.closePath();
-      ctx.fillStyle = layer.color;
+      ctx.fillStyle = band.color;
       ctx.fill();
+
+      // A thin lit rim on each crest: snow on the far ranges, sun-warm rock on the near ones.
+      ctx.beginPath();
+      for (const point of profile) ctx.lineTo(point.x, point.peak);
+      if (band.parallax < 0.05) {
+        ctx.strokeStyle = mixRgba('#8fb4c8', '#eaf3f5', day, 0.16 + twilight * 0.05);
+      } else {
+        ctx.strokeStyle = `rgba(255,196,140,${0.1 * (1 - day) + 0.05 * twilight})`;
+      }
+      ctx.lineWidth = band.parallax < 0.05 ? 1 : 2;
+      ctx.stroke();
     }
-    // A sun-warmed rim on the nearest ridge.
-    ctx.strokeStyle = `rgba(255,196,140,${0.12 * (1 - day) + 0.06 * twilight})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let x = 0; x <= VIEW.width + 24; x += 24) {
-      const wx = (x + game.camera.x * 0.11) / 220;
-      const n = hash01(Math.floor(wx * 3), game.seed + 12, 11) * 0.4 + Math.sin(wx * 1.7) * 0.3 + Math.sin(wx * 0.53) * 0.3;
-      ctx.lineTo(x, horizon - 30 - n * 90);
-    }
-    ctx.stroke();
+
+    // Atmospheric haze between the two far ranges and the near ones, so the bands separate.
+    const haze = ctx.createLinearGradient(0, horizon - 230, 0, horizon - 20);
+    haze.addColorStop(0, 'rgba(255,255,255,0)');
+    haze.addColorStop(0.6, `rgba(205,232,242,${0.05 + day * 0.05})`);
+    haze.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, horizon - 230, VIEW.width, 210);
     ctx.restore();
   }
 
@@ -374,6 +400,24 @@ export function createRenderer(canvas) {
     const def = BLOCKS[id];
     const seed = game.seed;
     const variant = def.palette ? def.palette[Math.floor(hash01(tx, ty, seed) * def.palette.length) % def.palette.length] : '#555';
+
+    // Decorations are sprites over their column, never a square: no bevel, no face shading, just a
+    // stem and a head that leans a little with the clock. They are drawn after the turf they stand
+    // on because the tile pass walks top to bottom.
+    if (id === FLOWER || id === TALLGRASS) {
+      drawDecor(g, tx, ty, px, py, id, clock, seed);
+      return;
+    }
+
+    // Deep crystal throws a faint halo onto its neighbours. Only below the cavern line, so the
+    // surface veins stay crisp and the cost stays with the tiles that need the atmosphere.
+    if ((id === CRYSTAL || id === AMBER) && ty >= game.world.height - CAVERN.topFromBottom) {
+      const halo = g.createRadialGradient(px + TILE / 2, py + TILE / 2, 2, px + TILE / 2, py + TILE / 2, TILE * 1.5);
+      halo.addColorStop(0, id === CRYSTAL ? 'rgba(90,220,240,0.22)' : 'rgba(240,160,70,0.16)');
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = halo;
+      g.fillRect(px - TILE, py - TILE, TILE * 3, TILE * 3);
+    }
 
     if (id === LAVA) {
       drawLava(g, tx, ty, px, py, clock);
@@ -802,11 +846,81 @@ export function createRenderer(canvas) {
   }
 
   function drawVignette() {
-    const v = ctx.createRadialGradient(VIEW.width / 2, VIEW.height / 2, VIEW.height * 0.38, VIEW.width / 2, VIEW.height / 2, VIEW.width * 0.72);
+    // A soft, slightly cool falloff at the frame edge. The curve is eased over three stops so the
+    // centre stays open (the game is read there) and the darkening only arrives in the last fifth.
+    const v = ctx.createRadialGradient(VIEW.width / 2, VIEW.height / 2, VIEW.height * 0.46, VIEW.width / 2, VIEW.height / 2, VIEW.width * 0.76);
     v.addColorStop(0, 'rgba(0,0,0,0)');
-    v.addColorStop(1, 'rgba(0,0,0,0.38)');
+    v.addColorStop(0.62, 'rgba(4,8,16,0.08)');
+    v.addColorStop(1, 'rgba(2,5,12,0.26)');
     ctx.fillStyle = v;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  }
+
+  // A flower or thistle: two leaves, a stem and a lit head. The head colour comes from the tile
+  // palette so a whole meadow shares a family of hues without any two clumps looking identical.
+  function drawDecor(g, tx, ty, px, py, id, clock, seed) {
+    const base = py + TILE - 1;
+    const sway = Math.sin(clock * 1.6 + hash01(tx, ty, seed) * 6.3) * 1.4;
+    const lean = sway + (hash01(tx + 3, ty, seed) - 0.5) * 2;
+    g.save();
+    g.lineCap = 'round';
+    if (id === TALLGRASS) {
+      for (let i = 0; i < 4; i += 1) {
+        const off = (i - 1.5) * 4.2;
+        const height = 9 + Math.floor(hash01(tx + i, ty, seed) * 8);
+        g.strokeStyle = i % 2 ? '#3f8a4a' : '#57a860';
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(px + TILE / 2 + off, base);
+        g.quadraticCurveTo(px + TILE / 2 + off + lean * 0.6, base - height * 0.6, px + TILE / 2 + off + lean, base - height);
+        g.stroke();
+        if (i % 2 === 0) {
+          g.fillStyle = '#2f6f3e';
+          g.beginPath();
+          g.moveTo(px + TILE / 2 + off, base - 5);
+          g.lineTo(px + TILE / 2 + off - 4, base - 9);
+          g.lineTo(px + TILE / 2 + off + 1, base - 8);
+          g.closePath();
+          g.fill();
+        }
+      }
+      g.restore();
+      return;
+    }
+
+    const height = 11 + Math.floor(hash01(tx, ty + 5, seed) * 5);
+    g.strokeStyle = '#3c8a4c';
+    g.lineWidth = 1.8;
+    g.beginPath();
+    g.moveTo(px + TILE / 2, base);
+    g.quadraticCurveTo(px + TILE / 2 + lean * 0.5, base - height * 0.55, px + TILE / 2 + lean, base - height);
+    g.stroke();
+    g.fillStyle = '#3f8a4f';
+    g.beginPath();
+    g.ellipse(px + TILE / 2 - 4, base - 5, 3.4, 1.7, -0.5, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.ellipse(px + TILE / 2 + 4, base - 7, 3.2, 1.6, 0.5, 0, Math.PI * 2);
+    g.fill();
+    const hx = px + TILE / 2 + lean;
+    const hy = base - height;
+    const petal = hash01(tx, ty + 9, seed) > 0.5 ? '#ff9de2' : '#ffe58a';
+    g.fillStyle = petal;
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2 + clock * 0.15;
+      g.beginPath();
+      g.ellipse(hx + Math.cos(a) * 2.6, hy + Math.sin(a) * 2.6, 2.3, 1.5, a, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#fff6c8';
+    g.beginPath();
+    g.arc(hx, hy, 1.7, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = `rgba(255,220,140,${0.12 + 0.08 * Math.sin(clock * 2 + tx)})`;
+    g.beginPath();
+    g.arc(hx, hy, 5.5, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
   }
 
   // ------------------------------------------------------------------ player and aim
