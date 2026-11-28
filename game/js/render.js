@@ -100,6 +100,8 @@ export function createRenderer(canvas) {
     drawCaveDarkness(game);
     drawAim(game, mouse, clock);
     drawPlayer(game, clock);
+    drawFlipBurst(game);
+    drawGravityPull(game, clock);
     drawEffects(game);
     ctx.restore();
 
@@ -454,17 +456,116 @@ export function createRenderer(canvas) {
       drawGemBlock(g, tx, ty, px, py, id === RARE, clock, seed);
     }
 
-    // A faint seam where a solid tile meets open air gives the blocks a drawn edge.
+    // Exposed faces are shaded by direction, so every block reads as a solid cube rather than a
+    // flat square: a bright lip and a short lit band on top, weight and a soft falloff underneath,
+    // and slighter light and shadow on the sides. Flat fills only, so a full screen stays cheap.
     const openTop = !game.world.solid(tx, ty - 1) && game.world.get(tx, ty - 1) !== LAVA;
     const openBottom = !game.world.solid(tx, ty + 1);
-    if (openTop && id !== GRASS) {
-      g.fillStyle = 'rgba(255,255,255,0.1)';
+    const openLeft = !game.world.solid(tx - 1, ty);
+    const openRight = !game.world.solid(tx + 1, ty);
+    if (openTop) {
+      g.fillStyle = 'rgba(255,255,255,0.19)';
       g.fillRect(px, py, TILE, 1);
+      g.fillStyle = 'rgba(255,255,255,0.08)';
+      g.fillRect(px, py + 1, TILE, 3);
     }
     if (openBottom) {
-      g.fillStyle = 'rgba(0,0,0,0.35)';
-      g.fillRect(px, py + TILE - 1, TILE, 1);
+      g.fillStyle = 'rgba(0,0,0,0.42)';
+      g.fillRect(px, py + TILE - 2, TILE, 2);
+      g.fillStyle = 'rgba(0,0,0,0.16)';
+      g.fillRect(px, py + TILE - 6, TILE, 4);
     }
+    if (openLeft) {
+      g.fillStyle = 'rgba(255,255,255,0.09)';
+      g.fillRect(px, py, 2, TILE);
+    }
+    if (openRight) {
+      g.fillStyle = 'rgba(0,0,0,0.2)';
+      g.fillRect(px + TILE - 2, py, 2, TILE);
+    }
+    // A one-pixel dark line inside the shadowed edges only: it sharpens the silhouette without
+    // dulling the lit lip along the top, which is what makes a stack of blocks read as cubes.
+    if (openBottom || openRight) {
+      g.fillStyle = 'rgba(6,10,18,0.3)';
+      if (openBottom) g.fillRect(px, py + TILE - 1, TILE, 1);
+      if (openRight) g.fillRect(px + TILE - 1, py, 1, TILE);
+    }
+  }
+
+  // ------------------------------------------------------------------ the twist's light show
+  /** Expanding rings and streaks around the robot at the instant gravity turns over. */
+  function drawFlipBurst(game) {
+    const flash = game.flipFlash;
+    if (!flash || flash <= 0) return;
+    const p = game.player;
+    const px = (p.x + p.width / 2) * TILE - game.camera.x;
+    const py = (p.y + p.height / 2) * TILE - game.camera.y;
+    const t = 1 - Math.min(1, flash);
+    const fade = 1 - t;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const radius = 16 + t * 148;
+    ctx.strokeStyle = `rgba(120,252,255,${0.6 * fade})`;
+    ctx.lineWidth = 1 + 4 * fade;
+    ctx.beginPath();
+    ctx.ellipse(px, py, radius, radius * 0.7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255,157,226,${0.4 * fade})`;
+    ctx.lineWidth = 1 + 2 * fade;
+    ctx.beginPath();
+    ctx.ellipse(px, py, radius * 0.58, radius * 0.4, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Radial streaks along the new pull, so the flip reads as a direction, not a flash.
+    const dir = p.gravityDir;
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2;
+      const inner = 10 + t * 70;
+      const outer = inner + 8 + t * 22;
+      const sx = px + Math.cos(a) * inner;
+      const sy = py + Math.sin(a) * inner * 0.7 + dir * t * 26;
+      const ex = px + Math.cos(a) * outer;
+      const ey = py + Math.sin(a) * outer * 0.7 + dir * t * 42;
+      ctx.strokeStyle = `rgba(200,255,255,${0.34 * fade})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+
+    const core = ctx.createRadialGradient(px, py, 2, px, py, 60 + t * 50);
+    core.addColorStop(0, `rgba(255,255,255,${0.5 * fade})`);
+    core.addColorStop(0.4, `rgba(120,252,255,${0.22 * fade})`);
+    core.addColorStop(1, 'rgba(120,252,255,0)');
+    ctx.fillStyle = core;
+    ctx.fillRect(px - 120, py - 120, 240, 240);
+    ctx.restore();
+  }
+
+  /** While the robot walks on the ceiling, faint chevrons drift upward to show the pull. */
+  function drawGravityPull(game, clock) {
+    const p = game.player;
+    if (p.gravityDir !== -1) return;
+    if (game.mode !== 'play' && game.mode !== 'paused') return;
+    const cx = (p.x + p.width / 2) * TILE - game.camera.x;
+    const cy = (p.y + p.height / 2) * TILE - game.camera.y;
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 3; i += 1) {
+      const t = (clock * 0.7 + i / 3) % 1;
+      const y = cy + 26 + t * 46;
+      const alpha = (1 - t) * 0.3;
+      ctx.strokeStyle = `rgba(255,157,226,${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(cx - 9, y);
+      ctx.lineTo(cx, y - 6);
+      ctx.lineTo(cx + 9, y);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function drawGemBlock(g, tx, ty, px, py, rare, clock, seed) {

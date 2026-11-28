@@ -53,7 +53,10 @@ export function drawHud(ctx, game, clock) {
   const world = game.worldData;
   const surface = world.surface[Math.max(0, Math.min(world.surface.length - 1, Math.floor(p.x + p.width / 2)))];
   const feet = p.y + p.height;
-  const above = feet < surface - 0.5;
+  const middle = p.y + p.height / 2;
+  // "Above the shelf" is where the body sits, not where its boots are: while standing on the
+  // ceiling the boots are the part closest to the ground, and they would read as "below".
+  const above = middle < surface;
   const distanceTiles = Math.abs(feet - surface);
   const meters = Math.round(distanceTiles * 2);
   const flipReady = p.energy >= ENERGY.flipCost;
@@ -103,7 +106,7 @@ export function drawHud(ctx, game, clock) {
   ctx.fillStyle = atCeiling ? '#ffb9ff' : '#8cecff';
   ctx.font = 'bold 15px "Courier New", monospace';
   ctx.textAlign = 'left';
-  const sideText = above ? 'CEILING SIDE' : atCeiling ? 'FLOATING UP' : 'GROUND SIDE';
+  const sideText = atCeiling ? (p.onGround ? 'ON THE CEILING' : 'FLOATING UP') : p.onGround ? 'ON THE GROUND' : 'IN THE AIR';
   ctx.fillText(sideText, 36, 156);
   ctx.font = 'bold 14px "Courier New", monospace';
   ctx.textAlign = 'right';
@@ -122,6 +125,8 @@ export function drawHud(ctx, game, clock) {
   const markerX = railX + pos * railW;
   ctx.fillStyle = above ? '#e264f0' : '#6ef1ff';
   ctx.fillRect(markerX - 2, railY - 5, 4, 14);
+  ctx.fillStyle = above ? 'rgba(226,100,240,0.35)' : 'rgba(110,241,255,0.35)';
+  ctx.fillRect(Math.min(markerX, surfaceMark), railY + 1, Math.abs(markerX - surfaceMark), 2);
   ctx.fillStyle = 'rgba(160,190,210,0.5)';
   ctx.font = '8px "Courier New", monospace';
   ctx.textAlign = 'center';
@@ -135,6 +140,11 @@ export function drawHud(ctx, game, clock) {
   ctx.fillStyle = flipReady ? 'rgba(150,255,240,0.85)' : 'rgba(255,160,130,0.85)';
   ctx.font = 'bold 10px "Courier New", monospace';
   ctx.fillText(`${Math.round(p.energy)} / ${ENERGY.max}`, 276, 205);
+  // A small lamp beside the label tells at a glance whether a flip is affordable.
+  ctx.fillStyle = flipReady ? 'rgba(126,243,255,0.95)' : 'rgba(255,140,110,0.9)';
+  ctx.beginPath();
+  ctx.arc(31, 202, 2.6, 0, Math.PI * 2);
+  ctx.fill();
   const barX = 36;
   const barY = 213;
   const barW = 240;
@@ -171,12 +181,12 @@ export function drawHud(ctx, game, clock) {
   ctx.lineTo(costX, barY + barH + 2);
   ctx.stroke();
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(170,210,225,0.62)';
+  ctx.fillStyle = game.gems < 1 ? 'rgba(255,170,140,0.72)' : 'rgba(170,210,225,0.62)';
   ctx.font = '8px "Courier New", monospace';
-  ctx.fillText(game.gems < 1 ? 'LOCKED — MINE A GEM' : `PRESS F TO FLIP  (-${ENERGY.flipCost})`, 36, 238);
+  ctx.fillText(game.gems < 1 ? 'LOCKED — MINE ONE GLOW GEM' : `PRESS F TO FLIP  (-${ENERGY.flipCost})`, 36, 239);
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(120,225,240,0.7)';
-  ctx.fillText(game.gems < 1 ? '' : 'FRUIT +46', 276, 238);
+  ctx.fillText(game.gems < 1 ? 'NO FLIP YET' : 'FRUIT +46', 276, 239);
 
   // --- clock and seed ------------------------------------------------------------
   panel(ctx, VIEW.width - 258, 18, 236, 58);
@@ -207,7 +217,8 @@ export function drawHud(ctx, game, clock) {
     ctx.fillText('PORTAL OPEN', VIEW.width / 2, 35);
     ctx.fillStyle = 'rgba(200,250,255,0.75)';
     ctx.font = '9px "Courier New", monospace';
-    const dir = onScreen ? 'BELOW YOU' : dx < 0 ? '◀ WEST' : 'EAST ▶';
+    const vertical = dy < -2 ? 'ABOVE YOU' : dy > 2 ? 'BELOW YOU' : 'LEVEL WITH YOU';
+    const dir = onScreen ? vertical : dx < 0 ? '◀ WEST' : 'EAST ▶';
     ctx.fillText(`${dir}  ·  ${dist} m`, VIEW.width / 2, 51);
     // edge arrow
     if (!onScreen) {
@@ -288,7 +299,7 @@ export function drawHud(ctx, game, clock) {
     const id = game.aim.id;
     if (id !== 0) {
       const def = BLOCKS[id];
-      const text = def.gem ? `${def.name.toUpperCase()} — MINE IT` : def.mine > 0 ? def.name.toUpperCase() : def.name.toUpperCase();
+      const text = def.gem ? `${def.name.toUpperCase()} — MINE IT` : def.name.toUpperCase();
       const mx = game.aim.tileX * TILE - game.camera.x + TILE / 2;
       const my = game.aim.tileY * TILE - game.camera.y - 7;
       ctx.textAlign = 'center';

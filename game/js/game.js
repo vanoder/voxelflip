@@ -64,6 +64,7 @@ export function createGame(seed) {
     stats: { mined: 0, placed: 0, flips: 0, fruit: 0 },
     sound: () => {},
     flipLock: 0,
+    flipFlash: 0,
     titleTime: 0,
     lastStep: 0,
   };
@@ -96,6 +97,7 @@ export function newWorld(game, seed) {
   game.timeBonus = 0;
   game.reason = '';
   game.flipLock = 0;
+  game.flipFlash = 0;
   game.stats = { mined: 0, placed: 0, flips: 0, fruit: 0 };
   game.message = { text: '', sub: '', life: 0 };
   game.aim = { tileX: -1, tileY: -1, id: AIR, inReach: false, canMine: false, canPlace: false };
@@ -174,6 +176,7 @@ export function updateGame(game, dt, input) {
   game.dayTime = (game.dayTime + dt / 150) % 1;
   game.portalPulse += dt;
   game.flipLock = Math.max(0, game.flipLock - dt);
+  game.flipFlash = Math.max(0, game.flipFlash - dt * 1.9);
   game.shake = Math.max(0, game.shake - dt * 1.7);
 
   if (input.restartPressed) {
@@ -336,6 +339,7 @@ function tryFlip(game) {
   game.stats.flips += 1;
   game.shake = 0.7;
   game.flipLock = 0.28;
+  game.flipFlash = 1;
   spawnFlipSparks(game.effects, game.player.x + game.player.width / 2, game.player.y + game.player.height / 2, game.player.gravityDir);
   game.sound('flip');
   const up = game.player.gravityDir === -1;

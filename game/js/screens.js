@@ -3,10 +3,12 @@
 import { GEM_TOTAL, SCORE, VIEW } from './config.js';
 import { LOSS_TEXT } from './game.js';
 
-const START_BUTTON = { x: VIEW.width / 2 - 160, y: 360, w: 320, h: 56 };
-const TITLE_NEW_BUTTON = { x: VIEW.width / 2 - 96, y: 432, w: 192, h: 34 };
-const END_PRIMARY = { x: VIEW.width / 2 - 160, y: 512, w: 310, h: 50 };
-const END_SECONDARY = { x: VIEW.width / 2 + 162, y: 512, w: 150, h: 50 };
+const START_BUTTON = { x: VIEW.width / 2 - 160, y: 352, w: 320, h: 56 };
+const TITLE_NEW_BUTTON = { x: VIEW.width / 2 - 104, y: 440, w: 208, h: 34 };
+// The two end-screen buttons share one row and are centred as a pair: 310 + 12 + 150 = 472.
+const END_PRIMARY = { x: VIEW.width / 2 - 236, y: 508, w: 310, h: 50 };
+const END_SECONDARY = { x: VIEW.width / 2 + 86, y: 508, w: 150, h: 50 };
+const END_PANEL = { x: VIEW.width / 2 - 350, y: 108, w: 700, h: 484 };
 const PAUSE_RESUME = { x: VIEW.width / 2 - 290, y: 452, w: 190, h: 48 };
 const PAUSE_RESTART = { x: VIEW.width / 2 - 80, y: 452, w: 170, h: 48 };
 const PAUSE_MUTE = { x: VIEW.width / 2 + 110, y: 452, w: 180, h: 48 };
@@ -112,13 +114,21 @@ function drawTitle(ctx, game, clock) {
   ctx.save();
   ctx.textAlign = 'center';
 
+  // Warm halo behind the wordmark, so the title sits in light instead of on a flat overlay.
+  const halo = ctx.createRadialGradient(VIEW.width / 2, 206, 20, VIEW.width / 2, 206, 330);
+  halo.addColorStop(0, 'rgba(88,220,244,0.2)');
+  halo.addColorStop(0.55, 'rgba(120,90,220,0.09)');
+  halo.addColorStop(1, 'rgba(120,220,255,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 60, VIEW.width, 300);
+
   // Kicker.
   ctx.fillStyle = 'rgba(160,235,245,0.66)';
   ctx.font = '11px "Courier New", monospace';
-  ctx.fillText('A 2 D   V O X E L   S A N D B O X   W I T H   A   T W I S T', VIEW.width / 2, 150);
+  ctx.fillText('A 2 D   V O X E L   S A N D B O X   W I T H   A   T W I S T', VIEW.width / 2, 136);
 
   // The logo: three offset passes, with an occasional torn slice.
-  const logoY = 236;
+  const logoY = 226;
   ctx.font = 'bold 104px "Courier New", monospace';
   ctx.fillStyle = 'rgba(255,80,180,0.55)';
   ctx.fillText('VOXELFLIP', VIEW.width / 2 - 4, logoY + 3);
@@ -137,9 +147,19 @@ function drawTitle(ctx, game, clock) {
     ctx.restore();
   }
 
+  // A short rule with a gem at its centre, closing the wordmark off from the copy below.
+  const ruleW = 268;
+  const ruleGrad = ctx.createLinearGradient(VIEW.width / 2 - ruleW / 2, 0, VIEW.width / 2 + ruleW / 2, 0);
+  ruleGrad.addColorStop(0, 'rgba(126,243,255,0)');
+  ruleGrad.addColorStop(0.5, 'rgba(126,243,255,0.65)');
+  ruleGrad.addColorStop(1, 'rgba(126,243,255,0)');
+  ctx.fillStyle = ruleGrad;
+  ctx.fillRect(VIEW.width / 2 - ruleW / 2, 248, ruleW, 1);
+  drawGemIcon(ctx, VIEW.width / 2, 248, 10, '#9bffff');
+
   ctx.fillStyle = 'rgba(126,243,255,0.9)';
   ctx.font = 'bold 15px "Courier New", monospace';
-  ctx.fillText('MINE THE FLOOR.  FLIP THE SKY.', VIEW.width / 2, 276);
+  ctx.fillText('MINE THE FLOOR.  FLIP THE SKY.', VIEW.width / 2, 278);
   ctx.fillStyle = 'rgba(205,225,235,0.62)';
   ctx.font = '11px "Courier New", monospace';
   ctx.fillText('Collect 12 glow gems, survive the ceiling, and reach the portal.', VIEW.width / 2, 306);
@@ -147,12 +167,12 @@ function drawTitle(ctx, game, clock) {
   const hoverPulse = 0.5 + 0.5 * Math.sin(clock * 3);
   ctx.fillStyle = `rgba(126,243,255,${0.2 + hoverPulse * 0.15})`;
   ctx.font = 'bold 9px "Courier New", monospace';
-  ctx.fillText('THE GLOW GEMS ARE YOUR ONLY KEY', VIEW.width / 2, 340);
+  ctx.fillText('THE GLOW GEMS ARE YOUR ONLY KEY', VIEW.width / 2, 334);
   button(ctx, START_BUTTON, 'CLICK TO START', true, clock);
   const smallPulse = 0.5 + 0.5 * Math.sin(clock * 3);
   ctx.fillStyle = `rgba(180,235,245,${0.45 + smallPulse * 0.3})`;
   ctx.font = '9px "Courier New", monospace';
-  ctx.fillText('LEFT CLICK ANYWHERE', VIEW.width / 2, 426);
+  ctx.fillText('LEFT CLICK ANYWHERE  ·  OR PRESS F IN A RUN TO FLIP', VIEW.width / 2, 428);
   button(ctx, TITLE_NEW_BUTTON, `NEW WORLD  ·  SEED ${game.seed}`, false, clock);
   ctx.restore();
 
@@ -265,10 +285,7 @@ function drawPause(ctx, game, clock) {
 
 function drawWin(ctx, game, clock) {
   dimWorld(ctx, 0.62);
-  const x = VIEW.width / 2 - 350;
-  const y = 120;
-  const w = 700;
-  const h = 470;
+  const { x, y, w, h } = END_PANEL;
   const grad = ctx.createLinearGradient(0, y, 0, y + h);
   grad.addColorStop(0, 'rgba(10,30,38,0.95)');
   grad.addColorStop(1, 'rgba(5,12,22,0.96)');
@@ -359,10 +376,7 @@ function drawWin(ctx, game, clock) {
 
 function drawLose(ctx, game, clock) {
   dimWorld(ctx, 0.66);
-  const x = VIEW.width / 2 - 340;
-  const y = 130;
-  const w = 680;
-  const h = 455;
+  const { x, y, w, h } = END_PANEL;
   ctx.fillStyle = 'rgba(20,10,20,0.94)';
   roundRect(ctx, x, y, w, h, 12);
   ctx.fill();
@@ -411,7 +425,7 @@ function drawLose(ctx, game, clock) {
     ['RUN TIME', timeText(game.time)],
   ];
   rows.forEach(([key, value], i) => {
-    const ry = y + 192 + i * 27;
+    const ry = y + 190 + i * 25;
     ctx.fillStyle = 'rgba(180,150,175,0.55)';
     ctx.font = '9px "Courier New", monospace';
     ctx.fillText(key, leftX, ry);
@@ -422,10 +436,19 @@ function drawLose(ctx, game, clock) {
     ctx.textAlign = 'left';
   });
 
+  ctx.strokeStyle = 'rgba(200,150,220,0.22)';
+  ctx.beginPath();
+  ctx.moveTo(leftX, y + 338);
+  ctx.lineTo(rightX, y + 338);
+  ctx.stroke();
+
   ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,200,225,0.85)';
+  ctx.font = 'bold 15px "Courier New", monospace';
+  ctx.fillText(`SCORE ${game.score}`, VIEW.width / 2, y + 368);
   ctx.fillStyle = 'rgba(200,170,200,0.5)';
   ctx.font = '8px "Courier New", monospace';
-  ctx.fillText(`SCORE ${game.score}  ·  SEED ${game.seed}`, VIEW.width / 2, y + 370);
+  ctx.fillText(`SEED ${game.seed}  ·  ${game.gems} OF ${GEM_TOTAL} GEMS RECOVERED`, VIEW.width / 2, y + 382);
 
   button(ctx, END_PRIMARY, 'TRY AGAIN  [R]', true, clock);
   button(ctx, END_SECONDARY, 'NEW WORLD [N]', false, clock);

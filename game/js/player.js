@@ -15,7 +15,7 @@ export function createPlayer(spawn) {
 
 export function updatePlayer(world, player, dt, input) {
   if (input.jumpPressed) player.jumpBuffer = PLAYER.jumpBuffer;
-  moveBody(world, player, dt, { move: input.move });
+  moveBody(world, player, dt, { move: input.move, jumpHeld: input.jumpHeld });
 
   if (player.energyDelay > 0) player.energyDelay = Math.max(0, player.energyDelay - dt);
   else player.energy = Math.min(ENERGY.max, player.energy + ENERGY.regen * dt);
@@ -29,6 +29,7 @@ export function flipPlayer(player) {
   player.vy = 4.4 * player.gravityDir;
   player.onGround = false;
   player.coyote = 0;
+  player.jumpCut = false;
   player.flipCount += 1;
 }
 

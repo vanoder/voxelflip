@@ -51,6 +51,7 @@ export function createBody(x, y, width, height) {
     onGround: false,
     coyote: 0,
     jumpBuffer: 0,
+    jumpCut: false,
     walkPhase: 0,
     facing: 1,
   };
@@ -77,6 +78,8 @@ function resolveX(world, body) {
       if (!world.solid(x, y)) continue;
       if (body.vx > 0) body.x = x - body.width - EPS;
       else if (body.vx < 0) body.x = x + 1 + EPS;
+      // Standing still and overlapping (a block grew into the body): leave by the shorter side.
+      else body.x = body.x + body.width / 2 < x + 0.5 ? x - body.width - EPS : x + 1 + EPS;
       body.vx = 0;
       return true;
     }
@@ -94,6 +97,9 @@ function resolveY(world, body) {
       if (!world.solid(x, y)) continue;
       if (body.vy > 0) body.y = y - body.height - EPS;
       else if (body.vy < 0) body.y = y + 1 + EPS;
+      // Zero vertical speed means the world moved into the body, not the other way round: push
+      // the body out the short way so a block placed against it never traps it.
+      else body.y = body.y + body.height / 2 < y + 0.5 ? y - body.height - EPS : y + 1 + EPS;
       body.vy = 0;
       return;
     }
@@ -125,7 +131,16 @@ export function moveBody(world, body, dt, input) {
     body.coyote = 0;
     body.jumpBuffer = 0;
     body.onGround = false;
+    body.jumpCut = true;
   }
+
+  // Variable jump height, in both gravities: letting go while still rising toward the sky (or the
+  // floor) cuts the arc once, so a tap is a small hop and a hold is a full jump.
+  if (body.jumpCut && input.jumpHeld === false) {
+    if (body.vy * dir < -2) body.vy *= 0.42;
+    body.jumpCut = false;
+  }
+  if (body.onGround) body.jumpCut = false;
 
   body.x += body.vx * dt;
   body.y += body.vy * dt;
