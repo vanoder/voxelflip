@@ -3,14 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Quarry</title>
+<title>VOXELFLIP — mine the floor, flip the sky</title>
+<meta name="description" content="VOXELFLIP: a 2D voxel sandbox with one rule bent — gravity flips. Mine glow gems, fall up to the inverted island, and reach the portal.">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #04070f;
+  }
+  body {
+    display: grid;
+    place-items: center;
+    font-family: "Courier New", monospace;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #game {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #04070f;
+    touch-action: none;
+    outline: none;
+    cursor: crosshair;
+  }
+  noscript {
+    color: #9bffff;
+    font: 14px "Courier New", monospace;
+    padding: 24px;
+    text-align: center;
+  }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
-<script type="module" src="./src/main.js"></script>
+<canvas id="game" width="1280" height="720" aria-label="VOXELFLIP, a 2D voxel sandbox: mine blocks, collect twelve glow gems, and flip gravity to explore the inverted island on the ceiling."></canvas>
+<noscript>VOXELFLIP needs JavaScript to run. Enable it and reload.</noscript>
+<script type="module" src="./js/main.js"></script>
 </body>
 </html>
