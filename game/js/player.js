@@ -14,10 +14,29 @@ export function createPlayer(spawn) {
   return body;
 }
 
+/** Does any tile the body overlaps carry the climb flag? */
+function onLadder(world, body) {
+  const x0 = Math.floor(body.x + 0.06);
+  const x1 = Math.floor(body.x + body.width - 0.06);
+  const y0 = Math.floor(body.y + 0.06);
+  const y1 = Math.floor(body.y + body.height - 0.06);
+  for (let y = y0; y <= y1; y += 1) {
+    for (let x = x0; x <= x1; x += 1) {
+      if (world.block(x, y)?.climb) return true;
+    }
+  }
+  return false;
+}
+
 /** Turn keys into a step and hand back the physics events. */
 export function updatePlayer(world, player, dt, input) {
   if (input.jumpPressed) player.jumpBuffer = PLAYER.jumpBuffer;
-  const events = moveBody(world, player, dt, { move: input.move, jumpHeld: input.jumpHeld });
+  player.onLadder = onLadder(world, player);
+  const events = moveBody(world, player, dt, {
+    move: input.move,
+    jumpHeld: input.jumpHeld,
+    climb: player.onLadder,
+  });
 
   if (player.energyDelay > 0) player.energyDelay = Math.max(0, player.energyDelay - dt);
   else player.energy = Math.min(ENERGY.max, player.energy + ENERGY.regen * dt);

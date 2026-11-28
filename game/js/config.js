@@ -28,6 +28,13 @@ export const FRUIT = 12;
 export const BEDROCK = 13;
 export const FLOWER = 14;
 export const TALLGRASS = 15;
+// Biome and fixture blocks added with the weather/crafting extension.
+export const SNOW = 16;
+export const ICE = 17;
+export const MAGMA = 18;
+export const TORCH = 19;
+export const LADDER = 20;
+export const LANTERN = 21;
 
 /**
  * Build one block definition. `hardness` is the seconds a continuous left-click takes to break it
@@ -47,6 +54,10 @@ function block(id, name, palette, options = {}) {
     gem: options.gem ?? false,
     hazard: options.hazard ?? false,
     decor: options.decor ?? false,
+    fixture: options.fixture ?? false,
+    climb: options.climb ?? false,
+    light: options.light ?? 0,
+    glow: options.glow ?? 0,
   };
 }
 
@@ -67,10 +78,18 @@ export const BLOCKS = [
   block(BEDROCK, 'Voidstone', ['#161822', '#212431', '#2d3040', '#0f1118'], { hardness: Infinity }),
   block(FLOWER, 'Glow bloom', ['#2c7544', '#ff9de2', '#ffe58a', '#55b467'], { solid: false, hardness: Infinity, decor: true }),
   block(TALLGRASS, 'Thistle', ['#2c7544', '#61b658', '#8dd478', '#224c36'], { solid: false, hardness: Infinity, decor: true }),
+  block(SNOW, 'Packed snow', ['#c8dcea', '#e2eef7', '#ffffff', '#a3bccd'], { hardness: 0.24, placeable: true }),
+  block(ICE, 'Froststone', ['#7fb8cf', '#96cfe2', '#d6f6ff', '#588fa8'], { hardness: 0.62, placeable: true }),
+  block(MAGMA, 'Magma', ['#7a2a17', '#b8481f', '#ffb15a', '#4d1a0e'], { hardness: 1.25, placeable: true, glow: 1 }),
+  // Fixtures: non-solid, breakable things the robot stands near or under. Torches and lanterns
+  // carry a light radius the renderer pays attention to; ladders let the boots grip a wall.
+  block(TORCH, 'Torch', ['#3a2a1c', '#8a5a2c', '#ffc46a', '#241a12'], { solid: false, hardness: 0.14, fixture: true, light: 4.6 }),
+  block(LADDER, 'Ladder', ['#6b4a2b', '#a8794a', '#d6aa74', '#422b18'], { solid: false, hardness: 0.18, fixture: true, climb: true }),
+  block(LANTERN, 'Gem lantern', ['#1d3b44', '#2f8b93', '#a9ffff', '#132a30'], { solid: false, hardness: 0.22, fixture: true, light: 6.4 }),
 ];
 
 /** The six-slot build bar; slot N places HOTBAR[N - 1]. */
-export const HOTBAR = [DIRT, STONE, MOSS, BASALT, CRYSTAL, AMBER];
+export const HOTBAR = [DIRT, STONE, MOSS, CRYSTAL, AMBER, TORCH, LADDER, LANTERN];
 
 /** Tiles drawn as a sprite over their cell instead of a filled square. */
 export const DECOR = new Set([FLOWER, TALLGRASS]);
@@ -111,3 +130,53 @@ export const SCORE = { perGem: 100, timeBase: 900, timeRate: 4 };
 export const CAVERN = { topFromBottom: 40, floorFromBottom: 12 };
 
 export const SEED_KEY = 'voxelflip-seed';
+
+/**
+ * The three shallow-to-deep regions worldgen paints. The id is stored per column so the renderer,
+ * the mob spawner and the minimap agree on where a tile came from.
+ */
+export const BIOME = { forest: 0, ice: 1, magma: 2 };
+export const BIOME_NAMES = ['FOREST', 'ICY CAVES', 'MAGMA DEEP'];
+/** Depth, counted up from the world floor, where the magma layer begins. */
+export const MAGMA_BAND = 34;
+
+/**
+ * Weather turns over on a fixed beat. Every kind lasts `cycle` seconds and the last `fade` seconds
+ * of it dissolve into the next one, so the tint and the particles never snap.
+ */
+export const WEATHER = {
+  cycle: 90,
+  fade: 10,
+  order: ['clear', 'rain', 'snow', 'clear', 'snow', 'rain'],
+  tint: {
+    clear: { color: '#ffbf7a', alpha: 0.015, sky: 0 },
+    rain: { color: '#24365e', alpha: 0.14, sky: 0.34 },
+    snow: { color: '#a8c8e8', alpha: 0.09, sky: 0.2 },
+  },
+  rain: { drops: 150, speed: 900, slant: 0.34 },
+  snow: { flakes: 110, speed: 120, drift: 0.55 },
+};
+
+/** The cave fauna. Bats are airborne and drain energy; magmacrabs sit deep and lob fire. */
+export const MOBS = {
+  bats: 9,
+  crabs: 3,
+  batSpeed: 1.7,
+  batDrain: 7,
+  batKnockback: 3.4,
+  crabCooldown: 3.4,
+  fireSpeed: 5.2,
+  fireLife: 1.5,
+  fireDrain: 11,
+  touchCooldown: 1.1,
+};
+
+/** Crafting is a small fixed recipe book; nothing here is randomised. */
+export const CRAFT = {
+  climbSpeed: 6.4,
+  ladderGrip: 0.86,
+  torchLight: 4.6,
+  lanternLight: 6.4,
+};
+
+export const MINIMAP = { x: VIEW.width - 250, y: VIEW.height - 232, w: 226, h: 110, reveal: 9 };

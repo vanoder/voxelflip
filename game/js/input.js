@@ -6,7 +6,16 @@ import { VIEW } from './config.js';
 const LEFT = new Set(['ArrowLeft', 'KeyA']);
 const RIGHT = new Set(['ArrowRight', 'KeyD']);
 const JUMP = new Set(['Space', 'KeyW', 'ArrowUp']);
-const SLOT_KEYS = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5 };
+const SLOT_KEYS = {
+  Digit1: 0,
+  Digit2: 1,
+  Digit3: 2,
+  Digit4: 3,
+  Digit5: 4,
+  Digit6: 5,
+  Digit7: 6,
+  Digit8: 7,
+};
 const OWNED_KEYS = ['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'];
 
 export function createInput(canvas) {
@@ -115,6 +124,7 @@ export function createInput(canvas) {
       jumpHeld: anyHeld(JUMP),
       jumpPressed: anyEdge(JUMP),
       flipPressed: edges.has('KeyF'),
+      craftPressed: edges.has('KeyC'),
       restartPressed: edges.has('KeyR'),
       pausePressed: edges.has('Escape') || edges.has('KeyP'),
       newWorldPressed: edges.has('KeyN'),
@@ -144,6 +154,7 @@ export function withoutEdges(frame) {
     ...frame,
     jumpPressed: false,
     flipPressed: false,
+    craftPressed: false,
     restartPressed: false,
     pausePressed: false,
     newWorldPressed: false,

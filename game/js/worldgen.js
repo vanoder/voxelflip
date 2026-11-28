@@ -10,6 +10,7 @@ import {
   AMBER,
   BASALT,
   BEDROCK,
+  BIOME,
   CAVERN,
   CEILING_GEMS,
   CRYSTAL,
@@ -19,10 +20,14 @@ import {
   GLOW,
   GRASS,
   GROUND_GEMS,
+  ICE,
   LAVA,
+  MAGMA,
+  MAGMA_BAND,
   MOSS,
   PLAYER,
   RARE,
+  SNOW,
   SPIKE,
   STONE,
   TALLGRASS,
@@ -45,6 +50,11 @@ export function generateWorld(seed) {
   const islandDepth = new Int16Array(W);
   const cavernCeiling = new Int16Array(W).fill(-1);
   const cavernFloor = new Int16Array(W).fill(-1);
+  // Which region a column belongs to. Ice is a side-by-side region (a cold belt the noise carves
+  // through the island), magma is a depth, so the two can meet in the same column.
+  const biomes = new Uint8Array(W);
+  const cold = new Uint8Array(W);
+  const magmaTop = H - MAGMA_BAND;
 
   const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
   const get = (x, y) => (inside(x, y) ? cells[y * W + x] : BEDROCK);
@@ -68,19 +78,46 @@ export function generateWorld(seed) {
     surface[x] = Math.round(shelfY * (1 - t) + surface[x] * t);
   }
 
+  // ------------------------------------------------------------------ biomes
+  // A cold belt runs through the island at an angle, so walking west or east crosses from forest
+  // turf into frost and back. The magma deep layer needs no noise: it is simply everything below
+  // MAGMA_BAND tiles from the floor.
+  for (let x = 0; x < W; x += 1) {
+    const belt = fbm1(x * 0.017 + 63.4, seed + 911, 3);
+    const wobble = Math.sin(x * 0.031 + seed * 0.0007) * 0.06;
+    cold[x] = belt + wobble > 0.545 ? 1 : 0;
+    biomes[x] = cold[x] ? BIOME.ice : BIOME.forest;
+  }
+
   // ------------------------------------------------------------------ ground body
   for (let x = 0; x < W; x += 1) {
     const top = surface[x];
     const dirtDepth = 4 + (hash01(x, 1, seed) > 0.72 ? 1 : 0);
+    const frozen = cold[x] === 1;
     for (let y = top; y < H; y += 1) {
       const depth = y - top;
-      if (depth === 0) set(x, y, GRASS);
-      else if (depth < dirtDepth) set(x, y, DIRT);
+      if (y >= magmaTop) {
+        // Magma deep: scorched basalt with rivers of glowing rock threaded through it.
+        const vein = fbm2(x * 0.14, y * 0.2, seed + 421, 3);
+        set(x, y, vein > 0.62 ? MAGMA : hash01(x, y, seed + 3) > 0.6 ? BASALT : STONE);
+      } else if (depth === 0) set(x, y, frozen ? SNOW : GRASS);
+      else if (depth < dirtDepth) set(x, y, frozen ? ICE : DIRT);
       else if (depth > 22 && hash01(x, y, seed + 3) > 0.88) set(x, y, BASALT);
       else set(x, y, STONE);
     }
     set(x, H - 1, BEDROCK);
     set(x, H - 2, BEDROCK);
+  }
+
+  // A frozen crust where the cold belt reaches the sky, and frost creeping down cave walls.
+  for (let x = 0; x < W; x += 1) {
+    if (!cold[x]) continue;
+    const top = surface[x];
+    if (get(x, top) === GRASS) set(x, top, SNOW);
+    for (let y = top + 1; y < Math.min(magmaTop, top + 26); y += 1) {
+      if (get(x, y) === DIRT && hash01(x, y, seed + 927) > 0.45) set(x, y, ICE);
+      else if (get(x, y) === STONE && hash01(x, y, seed + 931) > 0.86) set(x, y, ICE);
+    }
   }
 
   // ------------------------------------------------------------------ caves
@@ -91,6 +128,19 @@ export function generateWorld(seed) {
       const pocket = fbm2(x * 0.083, y * 0.11, seed + 77, 4);
       const drift = fbm2(x * 0.041 + 19, y * 0.067 + 8, seed + 131, 3);
       if (pocket > 0.645 || (drift > 0.58 && pocket > 0.48)) set(x, y, AIR);
+    }
+  }
+
+  // Frost on the cave walls: only tiles that actually face the open air are frosted, so the ice
+  // reads as rime on rock rather than a second kind of stone.
+  for (let x = 2; x < W - 2; x += 1) {
+    if (!cold[x]) continue;
+    for (let y = surface[x] + 4; y < Math.min(H - 4, magmaTop); y += 1) {
+      const id = get(x, y);
+      if (id !== STONE && id !== DIRT) continue;
+      const exposed = get(x + 1, y) === AIR || get(x - 1, y) === AIR || get(x, y + 1) === AIR || get(x, y - 1) === AIR;
+      if (!exposed) continue;
+      if (hash01(x, y, seed + 941) > 0.58) set(x, y, ICE);
     }
   }
 
@@ -157,6 +207,18 @@ export function generateWorld(seed) {
     }
   }
 
+  // Magma seams: the deep caves are lit by their own rock. Only exposed faces are converted, so a
+  // pocket of glowing stone shows where a tunnel cut into the magma band.
+  for (let x = 2; x < W - 2; x += 1) {
+    for (let y = magmaTop; y < H - 3; y += 1) {
+      if (get(x, y) !== STONE) continue;
+      const exposed = get(x + 1, y) === AIR || get(x - 1, y) === AIR || get(x, y + 1) === AIR || get(x, y - 1) === AIR;
+      if (!exposed) continue;
+      if (hash01(x, y, seed + 953) > 0.64) set(x, y, MAGMA);
+      else if (hash01(x, y, seed + 959) > 0.5) set(x, y, BASALT);
+    }
+  }
+
   // ------------------------------------------------------------------ deep crystal cavern
   // A torn-out corridor near the floor. Its ceiling and floor wander along the world with ridged
   // noise for a jagged lip, and its walls are relined with far denser ore than any vein above.
@@ -214,7 +276,8 @@ export function generateWorld(seed) {
     let y = surface[x] + 6 + Math.floor(rand() * Math.max(4, H - surface[x] - 12));
     const length = 3 + Math.floor(rand() * 5);
     for (let step = 0; step < length; step += 1) {
-      if (get(x, y) === STONE) set(x, y, kind);
+      const host = get(x, y);
+      if (host === STONE || host === BASALT) set(x, y, kind);
       x = clamp(x + (rand() < 0.5 ? -1 : 1), 2, W - 3);
       y = clamp(y + (rand() < 0.5 ? -1 : 1), surface[x] + 2, H - 5);
     }
@@ -260,7 +323,7 @@ export function generateWorld(seed) {
         ? clamp(y + Math.floor(tries / 5) * 2, CAVERN_TOP, H - 6)
         : clamp(y + Math.floor(tries / 5) * 2, surface[tx] + 6, H - 6);
       const id = get(tx, ty);
-      if (id === STONE || id === DIRT || id === CRYSTAL) {
+      if (id === STONE || id === DIRT || id === CRYSTAL || id === ICE || id === SNOW || id === BASALT || id === MAGMA) {
         x = tx;
         y = ty;
         break;
@@ -414,6 +477,9 @@ export function generateWorld(seed) {
     decorations,
     lavaPools,
     tunnels,
+    biomes: Array.from(biomes),
+    cold: Array.from(cold),
+    magmaTop,
     crystalCavern: {
       top: CAVERN_TOP,
       bottom: CAVERN_FLOOR,

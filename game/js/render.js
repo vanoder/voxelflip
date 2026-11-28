@@ -15,18 +15,29 @@ import {
   FRUIT,
   GLOW,
   GRASS,
+  ICE,
+  LADDER,
+  LANTERN,
   LAVA,
+  MAGMA,
   MOSS,
   RARE,
+  SNOW,
   SPIKE,
   STONE,
   TALLGRASS,
   TILE,
+  TORCH,
   VIEW,
 } from './config.js';
 import { hash01, ridged2 } from './noise.js';
 import { drawHud } from './hud.js';
 import { drawScreen } from './screens.js';
+import { drawSnowCaps, drawWeather, weatherTint } from './weather.js';
+import { drawMobs } from './mobs.js';
+import { drawMinimap } from './minimap.js';
+import { drawToasts } from './toasts.js';
+import { drawCrafting } from './crafting.js';
 
 // ------------------------------------------------------------------ colour helpers
 const rgbCache = new Map();
@@ -100,6 +111,7 @@ export function createRenderer(canvas) {
   function draw(game, mouse) {
     const clock = game.mode === 'title' ? game.titleTime : game.time + 20;
     drawSky(game, clock);
+    drawWeatherSky(game);
 
     const shakeAmount = game.shake > 0 ? game.shake * 11 : 0;
     const sx = Math.sin(clock * 91) * shakeAmount;
@@ -107,19 +119,49 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.translate(sx, sy);
     drawTiles(game, clock);
+    drawSnowCaps(ctx, game);
     drawPortal(game, clock);
     drawCaveDarkness(game);
+    drawLights(game, clock);
+    drawMobs(ctx, game, clock);
     drawAim(game, mouse, clock);
     drawPlayer(game, clock);
     drawFlipBurst(game);
     drawGravityTrail(game, clock);
     drawEffects(game);
     drawDayNightTint(game);
+    drawWeatherWash(game);
     ctx.restore();
 
     drawVignette();
-    if (game.mode === 'play' || game.mode === 'paused') drawHud(ctx, game, clock);
+    drawWeather(ctx, game, clock);
+    if (game.mode === 'play' || game.mode === 'paused') {
+      drawHud(ctx, game, clock);
+      drawMinimap(ctx, game, clock);
+      if (game.crafting?.open) drawCrafting(ctx, game, clock, mouse);
+    }
+    // Achievements are shown on every screen, so the portal win still reports what was earned.
+    drawToasts(ctx, game, clock);
     drawScreen(ctx, game, clock);
+  }
+
+  // ------------------------------------------------------------------ weather wash
+  /** A cool veil over the sky alone, before the tiles are painted on top of it. */
+  function drawWeatherSky(game) {
+    if (!game.weather) return;
+    const tint = weatherTint(game.weather);
+    if (tint.sky < 0.01) return;
+    ctx.fillStyle = `rgba(${tint.r},${tint.g},${tint.b},${tint.sky * 0.4})`;
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height * 0.62);
+  }
+
+  /** The world tint: weather sits on top of the day clock, never instead of it. */
+  function drawWeatherWash(game) {
+    if (!game.weather) return;
+    const tint = weatherTint(game.weather);
+    if (tint.alpha < 0.002) return;
+    ctx.fillStyle = `rgba(${tint.r},${tint.g},${tint.b},${tint.alpha})`;
+    ctx.fillRect(-40, -40, VIEW.width + 80, VIEW.height + 80);
   }
 
   // ------------------------------------------------------------------ sky
@@ -413,6 +455,22 @@ export function createRenderer(canvas) {
       drawFruit(tx, ty, px, py, clock);
       return;
     }
+    if (id === TORCH) {
+      drawTorch(px, py, clock, tx, ty);
+      return;
+    }
+    if (id === LADDER) {
+      drawLadder(px, py);
+      return;
+    }
+    if (id === LANTERN) {
+      drawLantern(px, py, clock, tx, ty);
+      return;
+    }
+    if (id === MAGMA) {
+      drawMagma(px, py, clock, tx, ty);
+      return;
+    }
 
     const palette = def.palette;
     const variant = palette[Math.floor(hash01(tx, ty, seed) * palette.length) % palette.length];
@@ -480,6 +538,41 @@ export function createRenderer(canvas) {
         ctx.fillStyle = shade(variant, i % 2 ? 0.72 : 1.3, 0.55);
         ctx.fillRect(Math.round(rx), Math.round(ry), 2 + (i % 2), 2);
       }
+      return;
+    }
+
+    if (id === SNOW) {
+      // Blown drifts: soft horizontal scallops rather than speckles, so snow reads as soft.
+      for (let i = 0; i < 3; i += 1) {
+        const ry = py + 5 + i * 7 + hash01(tx, ty + i, seed) * 2;
+        ctx.strokeStyle = shade(variant, i % 2 ? 0.88 : 1.06, 0.6);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px + 2, ry);
+        ctx.quadraticCurveTo(px + TILE * 0.4, ry - 3, px + TILE * 0.62, ry);
+        ctx.quadraticCurveTo(px + TILE * 0.8, ry + 2, px + TILE - 2, ry - 1);
+        ctx.stroke();
+      }
+      return;
+    }
+
+    if (id === ICE) {
+      // Froststone: a couple of fracture lines and one bright glint per tile.
+      ctx.strokeStyle = 'rgba(238,253,255,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px + 3, py + TILE - 4);
+      ctx.lineTo(px + 9, py + 11);
+      ctx.lineTo(px + 7, py + 4);
+      ctx.moveTo(px + 9, py + 11);
+      ctx.lineTo(px + TILE - 4, py + 8);
+      ctx.stroke();
+      if (hash01(tx, ty, seed + 11) > 0.55) {
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.fillRect(px + TILE - 8, py + 5, 2, 2);
+      }
+      ctx.fillStyle = 'rgba(200,245,255,0.12)';
+      ctx.fillRect(px, py, TILE, TILE);
       return;
     }
 
@@ -555,6 +648,120 @@ export function createRenderer(canvas) {
       ctx.fillStyle = `rgba(255,255,255,${0.4 + pulse * 0.4})`;
       ctx.fillRect(x - 1, y - 1, 2, 2);
     }
+  }
+
+  /** A wall torch: bracket, handle, and a flame that leans with its own phase. */
+  function drawTorch(px, py, clock, tx, ty) {
+    const sway = Math.sin(clock * 7 + hash01(tx, ty, 3) * 9) * 1.8;
+    const cx = px + TILE / 2;
+    ctx.fillStyle = '#3a2a1c';
+    ctx.fillRect(cx - 2, py + TILE - 12, 4, 10);
+    ctx.fillStyle = '#8a5a2c';
+    ctx.fillRect(cx - 1, py + TILE - 13, 2, 10);
+    ctx.strokeStyle = '#5c4224';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, py + TILE - 4);
+    ctx.lineTo(cx + 5, py + TILE - 6);
+    ctx.stroke();
+    const flame = ctx.createRadialGradient(cx, py + TILE - 15, 1, cx, py + TILE - 15, 11);
+    flame.addColorStop(0, 'rgba(255,244,196,0.95)');
+    flame.addColorStop(0.4, 'rgba(255,180,80,0.7)');
+    flame.addColorStop(1, 'rgba(255,110,30,0)');
+    ctx.fillStyle = flame;
+    ctx.fillRect(cx - 12, py + TILE - 27, 24, 24);
+    ctx.fillStyle = '#ffc46a';
+    ctx.beginPath();
+    ctx.moveTo(cx + sway * 0.3, py + TILE - 24);
+    ctx.quadraticCurveTo(cx + 5 + sway, py + TILE - 16, cx, py + TILE - 12);
+    ctx.quadraticCurveTo(cx - 5 + sway, py + TILE - 16, cx + sway * 0.3, py + TILE - 24);
+    ctx.fill();
+    ctx.fillStyle = '#fff4ca';
+    ctx.beginPath();
+    ctx.arc(cx + sway * 0.2, py + TILE - 16, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /** A ladder: two stiles and three rungs, drawn dark so it reads against cave rock. */
+  function drawLadder(px, py) {
+    ctx.fillStyle = 'rgba(14,10,8,0.25)';
+    ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
+    ctx.strokeStyle = '#6b4a2b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(px + 5, py + 1);
+    ctx.lineTo(px + 5, py + TILE - 1);
+    ctx.moveTo(px + TILE - 5, py + 1);
+    ctx.lineTo(px + TILE - 5, py + TILE - 1);
+    ctx.stroke();
+    ctx.strokeStyle = '#a8794a';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i += 1) {
+      const ry = py + 5 + i * 7;
+      ctx.beginPath();
+      ctx.moveTo(px + 5, ry);
+      ctx.lineTo(px + TILE - 5, ry);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(px + 4, py + 2, 1, TILE - 4);
+  }
+
+  /** A gem lantern: a caged crystal that breathes, brighter than a torch and colder. */
+  function drawLantern(px, py, clock, tx, ty) {
+    const pulse = 0.5 + 0.5 * Math.sin(clock * 2.1 + hash01(tx, ty, 7) * 6);
+    const cx = px + TILE / 2;
+    const cy = py + TILE / 2;
+    const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 15 + pulse * 4);
+    halo.addColorStop(0, `rgba(180,255,255,${0.5 + pulse * 0.25})`);
+    halo.addColorStop(1, 'rgba(60,200,220,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(px - 8, py - 8, TILE + 16, TILE + 16);
+    ctx.strokeStyle = '#9fb4c4';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, py + 1);
+    ctx.lineTo(cx, py + 5);
+    ctx.stroke();
+    ctx.fillStyle = '#1d3b44';
+    ctx.fillRect(cx - 7, py + 5, 14, 15);
+    ctx.strokeStyle = '#7ef3ff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 6.5, py + 5.5, 13, 14);
+    ctx.save();
+    ctx.translate(cx, cy + 1);
+    ctx.rotate(Math.PI / 4 + Math.sin(clock * 1.3) * 0.12);
+    ctx.fillStyle = '#a9ffff';
+    ctx.fillRect(-4, -4, 8, 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-1.4, -1.4, 2.8, 2.8);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(20,44,52,0.9)';
+    ctx.fillRect(cx - 8, py + 19, 16, 2);
+  }
+
+  /** Magma: a dark crust over a moving orange core, with a pulse that is slower than lava's. */
+  function drawMagma(px, py, clock, tx, ty) {
+    const beat = 0.5 + 0.5 * Math.sin(clock * 1.3 + tx * 0.3 + ty * 0.2);
+    const grad = ctx.createLinearGradient(px, py, px + TILE, py + TILE);
+    grad.addColorStop(0, '#4d1a0e');
+    grad.addColorStop(0.45, `rgb(${140 + beat * 70},${52 + beat * 20},${22})`);
+    grad.addColorStop(1, '#2a0d08');
+    ctx.fillStyle = grad;
+    ctx.fillRect(px, py, TILE, TILE);
+    ctx.strokeStyle = `rgba(255,${150 + beat * 70},80,${0.5 + beat * 0.4})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(px + 4, py + 6 + hash01(tx, ty, 5) * 4);
+    ctx.lineTo(px + 10, py + 12);
+    ctx.lineTo(px + 8, py + TILE - 4);
+    ctx.moveTo(px + 10, py + 12);
+    ctx.lineTo(px + TILE - 4, py + 9);
+    ctx.moveTo(px + TILE - 4, py + 9);
+    ctx.lineTo(px + TILE - 6, py + TILE - 5);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255,190,110,${0.12 + beat * 0.1})`;
+    ctx.fillRect(px, py, TILE, 2);
   }
 
   /**
@@ -863,6 +1070,55 @@ export function createRenderer(canvas) {
     dark.addColorStop(1, 'rgba(4,8,18,0.58)');
     ctx.fillStyle = dark;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  }
+
+  /**
+   * Placed light. Every visible tile that carries a light radius — torches, gem lanterns, and the
+   * magma itself — throws an additive radial gradient into the darkness. The falloff is a smooth
+   * four-stop curve rather than a flat disc, and each source gets a small flicker so a wall of
+   * torches never looks like a set of identical lamps.
+   */
+  function drawLights(game, clock) {
+    const world = game.world;
+    const cam = game.camera;
+    const x0 = Math.max(0, Math.floor(cam.x / TILE) - 1);
+    const x1 = Math.min(world.width - 1, Math.ceil((cam.x + VIEW.width) / TILE) + 1);
+    const y0 = Math.max(0, Math.floor(cam.y / TILE) - 1);
+    const y1 = Math.min(world.height - 1, Math.ceil((cam.y + VIEW.height) / TILE) + 1);
+    const lit = [];
+
+    for (let y = y0; y <= y1; y += 1) {
+      for (let x = x0; x <= x1; x += 1) {
+        const def = BLOCKS[world.get(x, y)];
+        if (!def) continue;
+        if (def.light > 0) lit.push({ x, y, radius: def.light, kind: def.id });
+        else if (def.id === MAGMA) lit.push({ x, y, radius: 1.5, kind: MAGMA });
+      }
+    }
+    if (lit.length === 0) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const light of lit) {
+      const cx = light.x * TILE - cam.x + TILE / 2;
+      const cy = light.y * TILE - cam.y + TILE / 2;
+      if (cx < -160 || cx > VIEW.width + 160 || cy < -160 || cy > VIEW.height + 160) continue;
+      const phase = hash01(light.x, light.y, game.seed) * Math.PI * 2;
+      const flicker = 1 + Math.sin(clock * 8.3 + phase) * 0.035 + Math.sin(clock * 3.1 + phase * 2) * 0.02;
+      const radius = light.radius * TILE * flicker;
+      const warm = light.kind === TORCH;
+      const gem = light.kind === LANTERN;
+      const core = gem ? 'rgba(170,250,255,0.5)' : warm ? 'rgba(255,206,140,0.55)' : 'rgba(255,120,50,0.4)';
+      const mid = gem ? 'rgba(60,200,230,0.16)' : warm ? 'rgba(255,150,70,0.2)' : 'rgba(230,70,20,0.14)';
+      const halo = ctx.createRadialGradient(cx, cy, 1, cx, cy, radius);
+      halo.addColorStop(0, core);
+      halo.addColorStop(0.28, gem ? 'rgba(120,226,246,0.2)' : warm ? 'rgba(255,170,90,0.24)' : 'rgba(240,90,30,0.16)');
+      halo.addColorStop(0.62, mid);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    }
+    ctx.restore();
   }
 
   /**

@@ -38,12 +38,13 @@ export function createWorld(data) {
   }
 
   /**
-   * Put a solid block down in open space. Scenery in the way is trampled rather than blocking the
-   * build, which is what a player expects when they drop a block on a flower.
+   * Put a block down in open space. Scenery in the way is trampled rather than blocking the build,
+   * which is what a player expects when they drop a block on a flower. Fixtures (torches, ladders,
+   * lanterns) are not solid but still occupy a cell, so they share the same open-cell test.
    */
   function place(x, y, id) {
     const def = BLOCKS[id];
-    if (!inside(x, y) || !def || !def.solid) return false;
+    if (!inside(x, y) || !def || (!def.solid && !def.fixture)) return false;
     const current = get(x, y);
     if (current !== AIR && !BLOCKS[current].decor) return false;
     set(x, y, id);

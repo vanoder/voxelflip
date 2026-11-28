@@ -23,6 +23,7 @@ import {
   STONE,
   TILE,
   VIEW,
+  WORLD,
 } from './config.js';
 import {
   createEffects,
@@ -40,6 +41,11 @@ import { addEnergy, createPlayer, energySpent, flipPlayer, updatePlayer } from '
 import { bodyTiles, rectOverlap } from './physics.js';
 import { createWorld } from './world.js';
 import { generateWorld } from './worldgen.js';
+import { createWeather, resetWeather, updateWeather } from './weather.js';
+import { craftBySlot, createCrafting, resetCrafting, toggleCrafting } from './crafting.js';
+import { createMobs, updateMobs } from './mobs.js';
+import { createExploration, resetExploration, revealAround } from './minimap.js';
+import { createToasts, milestone, resetToasts, updateToasts } from './toasts.js';
 
 export const MODE_TITLE = 'title';
 export const MODE_PLAY = 'play';
@@ -82,7 +88,7 @@ export function createGame(seed) {
     score: 0,
     timeBonus: 0,
     reason: '',
-    stats: { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0 },
+    stats: { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0, crafted: 0, bites: 0, burns: 0 },
     sound: () => {},
     muted: false,
     flipLock: 0,
@@ -91,6 +97,14 @@ export function createGame(seed) {
     lastStep: 0,
     decorCooldown: 0,
     deepSeen: false,
+    // Extension systems. Each owns its own state; game.js only carries the references.
+    weather: createWeather(seed, WORLD.width),
+    crafting: createCrafting(),
+    mobs: null,
+    exploration: createExploration(WORLD.width, WORLD.height),
+    toasts: createToasts(),
+    milestones: {},
+    weatherSeen: false,
   };
   newWorld(game, seed);
   return game;
@@ -121,12 +135,26 @@ export function newWorld(game, seed) {
   game.reason = '';
   game.flipLock = 0;
   game.flipFlash = 0;
-  game.stats = { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0 };
+  game.    stats = { mined: 0, placed: 0, flips: 0, fruit: 0, deepGems: 0, crafted: 0, bites: 0, burns: 0 };
   game.message = { text: '', sub: '', life: 0 };
   game.aim = { tileX: -1, tileY: -1, id: AIR, inReach: false, canMine: false, canPlace: false };
   game.decorCooldown = 0;
   game.deepSeen = false;
   game.lastStep = 0;
+
+  // Rebuild the extension state against the new grid. Weather keeps its object (its snow array is
+  // the same width) and is simply reset; the rest are cheap to recreate.
+  if (game.weather) resetWeather(game.weather, seed);
+  else game.weather = createWeather(seed, WORLD.width);
+  if (game.crafting) resetCrafting(game.crafting);
+  else game.crafting = createCrafting();
+  if (game.exploration) resetExploration(game.exploration);
+  else game.exploration = createExploration(WORLD.width, WORLD.height);
+  if (game.toasts) resetToasts(game.toasts);
+  else game.toasts = createToasts();
+  game.mobs = createMobs(game);
+  game.milestones = {};
+  game.weatherSeen = false;
   snapCamera(game);
 }
 
@@ -213,9 +241,29 @@ export function tickAmbient(game, dt) {
 }
 
 export function updateGame(game, dt, input) {
+  // The sky turns over in every mode, including the title: the cover is a real world, so its weather
+  // is real too.
+  if (game.weather) updateWeather(game.weather, game, game.mode === MODE_PLAY ? dt : dt * 0.6);
+
   if (game.mode !== MODE_PLAY) {
     tickAmbient(game, dt);
     updateEffects(game.effects, dt * 0.5);
+    updateToasts(game, dt);
+    return;
+  }
+
+  // A run pauses while the bench is open. Numbers pick a recipe, C or Escape closes it, and the
+  // world holds still so nothing can bite while the robot reads.
+  if (game.crafting.open) {
+    if (input.craftPressed) toggleCrafting(game);
+    else if (input.pausePressed) game.crafting.open = false;
+    else if (input.slot >= 0) craftBySlot(game, input.slot);
+    updateToasts(game, dt);
+    updateEffects(game.effects, dt * 0.35);
+    return;
+  }
+  if (input.craftPressed) {
+    toggleCrafting(game);
     return;
   }
 
@@ -256,9 +304,14 @@ export function updateGame(game, dt, input) {
   updateMining(game, dt, input.mineHeld);
   if (input.placePressed) tryPlace(game);
   checkTouchables(game);
+  updateMobs(game, dt);
   checkDeepCavern(game);
+  checkWeatherShift(game);
   checkGoal(game);
   updateEffects(game.effects, dt);
+  updateToasts(game, dt);
+  const body = game.player;
+  revealAround(game, Math.floor(body.x + body.width / 2), Math.floor(body.y + body.height / 2));
 
   if (game.message.life > 0) game.message.life = Math.max(0, game.message.life - dt);
 }
@@ -346,6 +399,8 @@ function breakBlock(game, tx, ty) {
       game.stats.deepGems += 1;
     }
     const rare = id === RARE;
+    if (game.gems === 1) milestone(game, 'firstGem', 'FIRST LIGHT', 'a glow gem mined — press F to flip gravity', 'gem');
+    if (game.gems >= GEM_TOTAL) milestone(game, 'allGems', 'ALL TWELVE', 'every glow gem is out of the ground', 'gem');
     spawnGemGlitter(game.effects, tx + 0.5, ty + 0.5, rare);
     spawnFloater(game.effects, rare ? '+1 VOID GEM' : '+1 GLOW GEM', tx + 0.5, ty - 0.1, rare ? '#ffb9ff' : '#9bffff');
     game.sound(rare ? 'rare' : 'gem');
@@ -407,6 +462,7 @@ function tryFlip(game) {
     sub: up ? 'Land on the ceiling — jump (Space) to drop away' : 'Back to the floor',
     life: 2.2,
   };
+  milestone(game, 'firstFlip', 'UPSIDE DOWN', 'the ceiling is a floor now', 'flip');
 }
 
 function checkTouchables(game) {
@@ -433,6 +489,26 @@ function checkTouchables(game) {
       game.decorCooldown = 0.35;
     }
   }
+}
+
+/** A toast whenever the sky turns over, so a change of weather is never a mystery. */
+function checkWeatherShift(game) {
+  const weather = game.weather;
+  if (!weather) return;
+  if (game.announcedWeather === weather.kind) return;
+  game.announcedWeather = weather.kind;
+  if (weather.kind === 'rain') {
+    pushWeatherNote(game, 'RAIN', 'the caves are dry — the surface is not');
+  } else if (weather.kind === 'snow') {
+    pushWeatherNote(game, 'SNOWFALL', 'snow is settling on the turf');
+  } else {
+    pushWeatherNote(game, 'SKIES CLEAR', 'the world dries out');
+  }
+}
+
+function pushWeatherNote(game, title, sub) {
+  game.message = { text: title, sub, life: 3.4 };
+  game.sound('weather');
 }
 
 /** One banner the first time the robot reaches the deep crystal band. */
@@ -463,6 +539,7 @@ function openPortal(game) {
   game.portal = { ...data.portal, width: 2.1, height: 3.1 };
   spawnPortalBurst(game.effects, data.portal.x, data.portal.y + 1.5);
   game.sound('portal');
+  milestone(game, 'portal', 'PORTAL AWAKE', 'all twelve gems — get back to the surface', 'win');
   game.shake = 0.8;
   game.message = { text: 'PORTAL AWAKE', sub: 'All twelve gems found — return to the surface', life: 6 };
 }
@@ -470,6 +547,7 @@ function openPortal(game) {
 function winRun(game) {
   if (game.mode !== MODE_PLAY) return;
   game.mode = MODE_WON;
+  milestone(game, 'won', 'PORTAL REACHED', 'the run is over — the island let you leave', 'win');
   game.timeBonus = Math.max(0, Math.round((SCORE.timeBase - game.time) * SCORE.timeRate));
   game.score = game.gems * SCORE.perGem + game.timeBonus;
   game.sound('win');

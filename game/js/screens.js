@@ -182,7 +182,7 @@ function drawTitle(ctx, game, clock) {
 
   const cards = [
     ['MOVE', 'A  D  or  ←  →', 'WALK BOB + COYOTE JUMP'],
-    ['MINE / BUILD', 'LMB  /  RMB', '1—6 SELECT · WHEEL CYCLES'],
+    ['MINE / BUILD', 'LMB  /  RMB', '1—8 SELECT · WHEEL CYCLES'],
     ['THE TWIST', 'F  FLIP GRAVITY', '34 CHARGE · FRUIT REFILLS'],
     ['THE GOAL', '12 GEMS → PORTAL', 'FALL UP TO THE CEILING ISLE'],
   ];
@@ -208,7 +208,7 @@ function drawTitle(ctx, game, clock) {
   });
   ctx.fillStyle = 'rgba(140,185,205,0.38)';
   ctx.font = '8px "Courier New", monospace';
-  ctx.fillText('NO LIBRARIES  ·  NO IMAGE OR SOUND FILES  ·  EVERY BLOCK, BOLT AND NOTE DRAWN IN CODE', VIEW.width / 2, sy + 116);
+  ctx.fillText('C  CRAFT TORCHES, LADDERS AND LANTERNS  ·  WEATHER, CAVE BATS, SURVEY MAP  ·  NO FILES, NO NETWORK', VIEW.width / 2, sy + 116);
 
   // Scanlines and corner brackets: the frame the title sits in.
   ctx.save();

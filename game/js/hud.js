@@ -1,7 +1,9 @@
 // The in-run heads-up display, painted in screen space over the shaken world: gem progress, the
 // side-of-the-world gauge with depth or altitude, the flip-charge cell, a portal compass once it
 // wakes, the six-slot build bar with live counts, and short banners.
-import { BLOCKS, ENERGY, GEM_TOTAL, GROUND_GEMS, HOTBAR, LAVA, SPIKE, TILE, VIEW } from './config.js';
+import { BIOME, BIOME_NAMES, BLOCKS, ENERGY, GEM_TOTAL, GROUND_GEMS, HOTBAR, LAVA, SPIKE, TILE, TORCH, VIEW } from './config.js';
+import { weatherCountdown, weatherTint } from './weather.js';
+import { nearbyMobs } from './mobs.js';
 
 function roundRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
@@ -51,6 +53,60 @@ function gemIcon(ctx, x, y, size, color) {
 function blockIcon(ctx, def, cx, cy, size) {
   const palette = def.palette ?? ['#555', '#666', '#777', '#444'];
   const half = size / 2;
+
+  // Fixtures get their own glyphs: a torch should not look like a cube of dirt on the bar.
+  if (def.fixture) {
+    if (def.id === TORCH) {
+      ctx.strokeStyle = palette[1];
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + half);
+      ctx.lineTo(cx, cy + 1);
+      ctx.stroke();
+      ctx.fillStyle = '#ffc46a';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - half - 2);
+      ctx.quadraticCurveTo(cx + 7, cy - 2, cx, cy + 2);
+      ctx.quadraticCurveTo(cx - 7, cy - 2, cx, cy - half - 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff4ca';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 3, 2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    if (def.climb) {
+      ctx.strokeStyle = palette[1];
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - half + 4, cy - half);
+      ctx.lineTo(cx - half + 4, cy + half);
+      ctx.moveTo(cx + half - 4, cy - half);
+      ctx.lineTo(cx + half - 4, cy + half);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      for (let i = -1; i <= 1; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(cx - half + 4, cy + i * 7);
+        ctx.lineTo(cx + half - 4, cy + i * 7);
+        ctx.stroke();
+      }
+      return;
+    }
+    ctx.fillStyle = '#1d3b44';
+    ctx.fillRect(cx - half + 5, cy - half + 4, size - 10, size - 8);
+    ctx.strokeStyle = '#7ef3ff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - half + 5.5, cy - half + 4.5, size - 11, size - 9);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = '#a9ffff';
+    ctx.fillRect(-4, -4, 8, 8);
+    ctx.restore();
+    return;
+  }
+
   ctx.fillStyle = palette[1] ?? palette[0];
   ctx.fillRect(cx - half, cy - half, size, size);
   ctx.fillStyle = palette[2] ?? palette[0];
@@ -233,6 +289,32 @@ export function drawHud(ctx, game, clock) {
   ctx.fillText(clockText(game.time), VIEW.width - 36, 55);
   label(ctx, `SEED ${game.seed}`, VIEW.width - 244, 66, 'rgba(150,180,200,0.5)', 8);
 
+  // --- weather and region ------------------------------------------------------------------
+  const weather = game.weather;
+  if (weather) {
+    const tint = weatherTint(weather);
+    panel(ctx, VIEW.width - 258, 84, 236, 46);
+    ctx.fillStyle = `rgba(${tint.r},${tint.g},${tint.b},0.9)`;
+    ctx.beginPath();
+    ctx.arc(VIEW.width - 244, 100, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    label(ctx, tint.label, VIEW.width - 236, 103, '#dff4ff', 10);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(165,200,215,0.55)';
+    ctx.font = '8px "Courier New", monospace';
+    ctx.fillText(`TURNS IN ${clockText(weatherCountdown(weather))}`, VIEW.width - 36, 102);
+    const here = Math.max(0, Math.min(data.surface.length - 1, Math.floor(p.x + p.width / 2)));
+    const deep = p.y + p.height / 2 >= (data.magmaTop ?? game.world.height);
+    const region = deep ? BIOME_NAMES[BIOME.magma] : data.cold?.[here] ? BIOME_NAMES[BIOME.ice] : BIOME_NAMES[BIOME.forest];
+    const near = nearbyMobs(game);
+    label(ctx, region, VIEW.width - 244, 121, deep ? 'rgba(255,160,110,0.75)' : 'rgba(160,220,235,0.6)', 8);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = near > 0 ? 'rgba(255,150,140,0.85)' : 'rgba(150,185,200,0.42)';
+    ctx.font = '8px "Courier New", monospace';
+    ctx.fillText(near > 0 ? `${near} CREATURE${near > 1 ? 'S' : ''} NEAR` : 'NO MOVEMENT NEAR', VIEW.width - 36, 121);
+    ctx.textAlign = 'left';
+  }
+
   // --- portal compass ---------------------------------------------------------------------
   if (game.portalOpen) {
     const mouthX = game.portal.x;
@@ -306,11 +388,11 @@ export function drawHud(ctx, game, clock) {
   }
 
   // --- control hints ----------------------------------------------------------------------
-  label(ctx, 'A / D  MOVE   ·   SPACE  JUMP', 24, VIEW.height - 22, 'rgba(160,190,210,0.4)', 8);
-  label(ctx, 'LMB  MINE   ·   RMB  BUILD   ·   1-6  SELECT', 24, VIEW.height - 10, 'rgba(160,190,210,0.4)', 8);
+  label(ctx, 'A / D  MOVE   ·   SPACE  JUMP / CLIMB', 24, VIEW.height - 22, 'rgba(160,190,210,0.4)', 8);
+  label(ctx, 'LMB  MINE   ·   RMB  BUILD   ·   1-8  SELECT', 24, VIEW.height - 10, 'rgba(160,190,210,0.4)', 8);
   label(
     ctx,
-    game.muted ? 'MUTED [M]' : 'F  FLIP   ·   M  MUTE',
+    game.muted ? 'MUTED [M]' : 'C  CRAFT   ·   F  FLIP   ·   M  MUTE',
     VIEW.width - 24,
     VIEW.height - 22,
     game.muted ? 'rgba(255,170,140,0.7)' : 'rgba(160,190,210,0.4)',
@@ -360,6 +442,21 @@ export function drawHud(ctx, game, clock) {
       ctx.fillText(game.message.sub, cx, baseY + 17);
     }
     ctx.restore();
+  }
+
+  // --- bench prompt -----------------------------------------------------------------------
+  if (game.mode === 'play' && !game.crafting.open) {
+    const ready = BLOCKS[TORCH] && (game.inventory[TORCH] ?? 0) > 0;
+    const crafted = game.stats.crafted ?? 0;
+    label(
+      ctx,
+      crafted === 0 ? 'PRESS C — TORCHES, LADDERS, GEM LANTERNS' : `C  CRAFTING BENCH  ·  ${crafted} MADE`,
+      VIEW.width - 24,
+      VIEW.height - 34,
+      ready ? 'rgba(255,200,130,0.6)' : 'rgba(160,190,210,0.35)',
+      8,
+      'right',
+    );
   }
 
   // --- low charge warning -----------------------------------------------------------------

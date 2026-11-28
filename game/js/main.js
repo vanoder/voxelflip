@@ -25,6 +25,7 @@ import { seedFromText } from './noise.js';
 import { createRenderer } from './render.js';
 import { screenAction } from './screens.js';
 import { stageShot } from './shots.js';
+import { craftingAction } from './crafting.js';
 
 const MAX_FRAME = 0.1;
 const MAX_STEPS = 6;
@@ -107,6 +108,11 @@ function beginRun() {
 function handleUi() {
   for (const click of input.takeUiClicks()) {
     if (click.button !== 0) continue;
+    // The bench takes clicks before any screen does: it only exists inside a run, and closing it by
+    // accident while reaching for a button would be worse than swallowing the click.
+    if (game.mode === MODE_PLAY && game.crafting?.open) {
+      if (craftingAction(game, click.x, click.y)) continue;
+    }
     const action = screenAction(game, click.x, click.y);
     if (!action) continue;
     if (action === 'start') {

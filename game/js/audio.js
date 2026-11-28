@@ -232,6 +232,33 @@ export function createAudio() {
       case 'click':
         tone({ freq: 620, type: 'sine', duration: 0.06, gain: 0.05 });
         break;
+      case 'toast':
+        // A two-note card being dealt: bright, quiet, over before it can annoy.
+        tone({ freq: 880, type: 'triangle', duration: 0.1, gain: 0.05 });
+        tone({ freq: 1318.5, type: 'sine', duration: 0.22, gain: 0.045, delay: 0.09 });
+        break;
+      case 'craft':
+        // Anvil: a short metal tick, then the ring under it.
+        tone({ freq: 240, endFreq: 120, type: 'square', duration: 0.09, gain: 0.07 });
+        bell(1046.5, 0.03, 0.055, 0.7);
+        whoosh({ duration: 0.22, gain: 0.08, from: 900, to: 240 });
+        break;
+      case 'bite':
+        whoosh({ duration: 0.2, gain: 0.12, from: 2200, to: 500 });
+        tone({ freq: 420, endFreq: 160, type: 'sawtooth', duration: 0.16, gain: 0.07 });
+        break;
+      case 'crab':
+        tone({ freq: 96, endFreq: 58, type: 'sawtooth', duration: 0.28, gain: 0.06 });
+        tone({ freq: 160, endFreq: 120, type: 'square', duration: 0.12, gain: 0.03, delay: 0.05 });
+        break;
+      case 'thunder':
+        whoosh({ duration: 1.6, gain: 0.2, from: 420, to: 40 });
+        tone({ freq: 52, endFreq: 28, type: 'sine', duration: 1.5, gain: 0.09, delay: 0.12 });
+        break;
+      case 'weather':
+        whoosh({ duration: 1.1, gain: 0.1, from: 900, to: 220 });
+        tone({ freq: 392, type: 'sine', duration: 0.6, gain: 0.03, delay: 0.2 });
+        break;
       default:
         break;
     }

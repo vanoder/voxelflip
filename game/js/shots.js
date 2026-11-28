@@ -8,21 +8,59 @@ import {
   DIRT,
   FLOWER,
   GLOW,
+  LADDER,
+  LANTERN,
   MOSS,
   PLAYER,
   SCORE,
   STONE,
   TALLGRASS,
   TILE,
+  TORCH,
   VIEW,
 } from './config.js';
 import { spawnBlockChips, spawnDecorRustle, spawnGemGlitter, spawnParticles } from './entities.js';
 import { newWorld } from './game.js';
+import { revealAround } from './minimap.js';
+import { pushToast } from './toasts.js';
 
 const px = (value) => value * TILE;
 
 function clearEffects(game) {
   game.effects = { particles: [], floaters: [] };
+}
+
+/** Put the sky into one kind at full strength, with an optional snow blanket on the near columns. */
+function stageWeather(game, kind, cover = 0, radius = 60) {
+  const weather = game.weather;
+  weather.kind = kind;
+  weather.previous = kind;
+  weather.blend = 0;
+  weather.timer = 26;
+  weather.wind = 0.8;
+  weather.flash = 0;
+  const center = Math.floor(game.world.width / 2);
+  for (let x = 0; x < weather.snowCover.length; x += 1) {
+    if (cover <= 0 || Math.abs(x - center) > radius) {
+      weather.snowCover[x] = 0;
+      continue;
+    }
+    weather.snowCover[x] = cover * (0.55 + ((x * 37) % 23) / 40);
+  }
+}
+
+/** A toast aged past its slide-in, so a still frame shows a settled card. */
+function stageToast(game, title, sub, kind) {
+  pushToast(game, title, sub, kind);
+  const last = game.toasts[game.toasts.length - 1];
+  if (last) last.age = 1.4;
+}
+
+/** Lift the fog around a point so the survey map in a screenshot is not almost empty. */
+function stageExplore(game, tileX, tileY, radius = 18) {
+  revealAround(game, tileX, tileY, radius);
+  revealAround(game, tileX - 12, tileY, radius);
+  revealAround(game, tileX + 12, tileY, radius);
 }
 
 function placeFeet(game, tileX, tileY) {
@@ -123,6 +161,7 @@ export function stageShot(name, game) {
     game.message = { text: '', sub: '', life: 0 };
     const sx = game.worldData.spawn.tileX;
     const sy = game.worldData.surface[sx];
+    stageWeather(game, 'snow', 0.5, 70);
     frameCamera(game, sx, sy, 0.52);
     clearEffects(game);
     return { x: VIEW.width * 0.74, y: VIEW.height * 0.58 };
@@ -152,6 +191,19 @@ export function stageShot(name, game) {
     game.dayTime = 0.37;
     placeFeet(game, sx + 1, surface);
     frameCamera(game, sx, surface, 0.55);
+
+    // Light the ravine: two torches on the lip, a lantern at the bottom, a ladder up the far wall.
+    game.world.set(lipX + 4, surface - 1, TORCH);
+    game.world.set(sx + 4, surface - 1, TORCH);
+    game.world.set(sx + 6, surface + 9, LANTERN);
+    for (let dy = 1; dy <= 4; dy += 1) game.world.set(sx - 4, surface + dy, LADDER);
+    game.inventory[TORCH] = 3;
+    game.inventory[LADDER] = 4;
+    game.inventory[LANTERN] = 1;
+    game.stats.crafted = 2;
+    stageWeather(game, 'rain', 0, 0);
+    stageExplore(game, sx, surface, 16);
+    stageToast(game, 'FIRST TORCH', '3 torches — place one in a cave', 'torch');
     clearEffects(game);
     spawnBlockChips(game.effects, gemX, gemY, ['#43e0e0', '#9bffff', '#2b8d98'], 12);
     spawnParticles(game.effects, gemX + 0.5, gemY + 0.5, '#9bffff', 10, { speed: 3, life: 1.2, gravity: -2 });
@@ -196,6 +248,28 @@ export function stageShot(name, game) {
     game.world.set(rare.x - 1, depth + 1, AMBER);
     game.world.set(rare.x + 3, depth + 1, AMBER);
 
+    // A gem lantern hanging from the crystal walkway makes the underside of the island readable,
+    // and one bat flutters at the edge of the light.
+    game.world.set(rare.x + 3, depth + 2, LANTERN);
+    game.inventory[LANTERN] = 1;
+    game.inventory[TORCH] = 2;
+    game.mobs.bats.push({
+      kind: 'bat',
+      x: rare.x + 5.4,
+      y: depth + 3.4,
+      hx: rare.x + 5.4,
+      hy: depth + 3.4,
+      phase: 1.2,
+      speed: 1.6,
+      wing: 0.9,
+      dir: -1,
+      agitated: 0.8,
+      touch: 0,
+    });
+
+    stageWeather(game, 'snow', 0.8, 80);
+    stageExplore(game, rare.x, depth + 2, 16);
+    stageToast(game, 'UPSIDE DOWN', 'the ceiling is a floor now', 'flip');
     frameCamera(game, rare.x, depth + 2, 0.7);
     clearEffects(game);
     spawnGemGlitter(game.effects, rare.x + 0.5, rare.y + 0.5, true);
@@ -215,6 +289,12 @@ export function stageShot(name, game) {
     game.stats = { mined: 91, placed: 39, flips: 5, fruit: 3, deepGems: 3 };
     game.dayTime = 0.44;
     placeFeet(game, portal.tileX - 2, game.worldData.surface[portal.tileX - 2]);
+    game.world.set(portal.tileX - 4, game.worldData.surface[portal.tileX - 4] - 1, TORCH);
+    game.world.set(portal.tileX + 4, game.worldData.surface[portal.tileX + 4] - 1, LANTERN);
+    stageWeather(game, 'clear', 0, 0);
+    stageExplore(game, portal.tileX, portal.y + 2, 20);
+    stageToast(game, 'ALL TWELVE', 'every glow gem is out of the ground', 'gem');
+    stageToast(game, 'PORTAL REACHED', 'the run is over — the island let you leave', 'win');
     frameCamera(game, portal.x, portal.y, 0.36);
     clearEffects(game);
     spawnParticles(game.effects, portal.x, portal.y + 1.4, '#9bffff', 28, { speed: 3.2, gravity: -2, life: 2.2 });

@@ -132,8 +132,17 @@ export function moveBody(world, body, dt, input) {
   body.vx = Math.max(-PLAYER.speed, Math.min(PLAYER.speed, body.vx));
 
   // --- vertical: gravity never changes sign except when the player flips it ------------------
-  body.vy += PLAYER.gravity * dir * dt;
-  body.vy = Math.max(-PLAYER.maxFall, Math.min(PLAYER.maxFall, body.vy));
+  // On a ladder most of the weight is held by the hands: gravity is cut to a quarter, the fall is
+  // capped, and a held jump climbs away from the boots' surface. The same code works upside down,
+  // because "up the ladder" is always opposite gravity, not always up the screen.
+  const climbGravity = input.climb ? 0.24 : 1;
+  body.vy += PLAYER.gravity * dir * dt * climbGravity;
+  const fallCap = input.climb ? Math.min(PLAYER.maxFall, 4.4) : PLAYER.maxFall;
+  body.vy = Math.max(-fallCap, Math.min(fallCap, body.vy));
+  if (input.climb && input.jumpHeld && !input.climbTop) {
+    body.vy = -dir * 5.6;
+    body.onGround = false;
+  }
 
   // Jump buffer (a press a hair early) meeting coyote time (a press a hair late). Both are in
   // real seconds and both are measured by gravityDir, so they behave the same on the ceiling.
