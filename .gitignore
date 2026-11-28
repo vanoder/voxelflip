@@ -1,0 +1,5 @@
+.git.starter-backup/
+.LICENSE.starter
+output/
+out/
+node_modules/
