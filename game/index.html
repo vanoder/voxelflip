@@ -2,137 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>VOXELFLIP — mine the floor, flip the sky</title>
-<meta name="description" content="VOXELFLIP: a 2D voxel sandbox with one rule bent — gravity flips. Mine glow gems, craft torches in weather that turns, dodge cave bats, fall up to the inverted island, and reach the portal.">
-<meta name="theme-color" content="#04070f">
-<meta name="color-scheme" content="dark">
-<meta property="og:title" content="VOXELFLIP">
-<meta property="og:description" content="Mine the floor. Flip the sky. A 2D voxel sandbox where gravity points whichever way you choose.">
-<meta property="og:type" content="website">
-<link rel="modulepreload" href="./js/quests.js">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23070c16'/%3E%3Crect x='8' y='8' width='16' height='16' transform='rotate(45 16 16)' fill='%2343e0e0'/%3E%3Crect x='14' y='14' width='4' height='4' transform='rotate(45 16 16)' fill='%23d8ffff'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket Quarry</title>
 <style>
-  :root {
-    color-scheme: dark;
-    --ink: #04070f;
-    --glow: #7ef3ff;
-    --glow-soft: #9bffff;
-  }
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0;
-    height: 100%;
-    overflow: hidden;
-    background: var(--ink);
-  }
-  body {
-    display: grid;
-    place-items: center;
-    font-family: "Courier New", ui-monospace, monospace;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  #game {
-    position: fixed;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    background: var(--ink);
-    touch-action: none;
-    outline: none;
-    cursor: crosshair;
-  }
-  /* A short boot card, faded by main.js after the first real frames. If a browser has no ES
-     modules, the card stays and says what is missing instead of showing a black page. */
-  #boot {
-    position: fixed;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    background: radial-gradient(circle at 50% 42%, #10263a 0%, #050a13 62%, #03060c 100%);
-    color: #a9dbe6;
-    z-index: 2;
-    transition: opacity 320ms ease;
-  }
-  #boot.gone { opacity: 0; pointer-events: none; }
-  .boot-card { text-align: center; padding: 24px; }
-  .boot-mark {
-    width: 44px;
-    height: 44px;
-    margin: 0 auto 18px;
-    border: 2px solid var(--glow-soft);
-    transform: rotate(45deg);
-    animation: pulse 1400ms ease-in-out infinite;
-    box-shadow: 0 0 22px rgba(126, 243, 255, 0.35);
-  }
-  .boot-title {
-    margin: 0;
-    font-size: 15px;
-    letter-spacing: 0.42em;
-    color: #e8fdff;
-  }
-  .boot-note {
-    margin: 12px 0 0;
-    font-size: 10px;
-    letter-spacing: 0.18em;
-    color: rgba(160, 210, 225, 0.6);
-  }
-  @keyframes pulse {
-    0%, 100% { transform: rotate(45deg) scale(0.86); opacity: 0.65; }
-    50% { transform: rotate(45deg) scale(1); opacity: 1; }
-  }
-  noscript {
-    position: relative;
-    z-index: 3;
-    max-width: 460px;
-    color: var(--glow-soft);
-    font: 14px/1.6 "Courier New", monospace;
-    padding: 24px;
-    text-align: center;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .boot-mark { animation: none; }
-    #boot { transition: none; }
-  }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720" tabindex="0" aria-label="VOXELFLIP, a 2D voxel sandbox: mine blocks, collect twelve glow gems, craft torches and ladders, survive cave bats and magmacrabs in rain or snow, and flip gravity to explore the inverted island on the ceiling. Press C for the crafting bench.">
-  Your browser cannot display this canvas. VOXELFLIP needs a modern desktop browser with canvas support.
-</canvas>
-
-<div id="boot" aria-hidden="true">
-  <div class="boot-card">
-    <div class="boot-mark"></div>
-    <p class="boot-title">VOXELFLIP</p>
-    <p class="boot-note">CARVING A WORLD…</p>
-    <p class="boot-note" style="margin-top:6px">C CRAFTS · F FLIPS · WEATHER TURNS</p>
-  </div>
-</div>
-
-<noscript>VOXELFLIP needs JavaScript to run. Enable it, then reload this page.</noscript>
-
-<script type="module" src="./js/main.js"></script>
-<script type="module" src="./js/quests.js"></script>
-<script>
-  // The boot card belongs to the page, not the game, so it can leave even if a module dies late.
-  // Two frames first, so the canvas already shows a real render underneath when the card fades.
-  (function () {
-    var boot = document.getElementById('boot');
-    if (!boot) return;
-    var frames = 0;
-    function tick() {
-      frames += 1;
-      if (frames < 3) { requestAnimationFrame(tick); return; }
-      boot.classList.add('gone');
-      setTimeout(function () { boot.remove(); }, 400);
-    }
-    requestAnimationFrame(tick);
-  })();
-</script>
+<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
