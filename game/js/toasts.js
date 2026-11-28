@@ -19,6 +19,7 @@ const STYLES = {
   win: { accent: '#8dffcf', title: '#eafff5' },
   weather: { accent: '#9ecbe8', title: '#e6f4ff' },
   craft: { accent: '#b9a4e8', title: '#efe6ff' },
+  quest: { accent: '#ffd36b', title: '#fff4d6' },
 };
 
 export function createToasts() {

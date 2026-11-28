@@ -22,6 +22,7 @@ import {
 import { spawnBlockChips, spawnDecorRustle, spawnGemGlitter, spawnParticles } from './entities.js';
 import { newWorld } from './game.js';
 import { revealAround } from './minimap.js';
+import { QUESTS } from './quests.js';
 import { pushToast } from './toasts.js';
 
 const px = (value) => value * TILE;
@@ -47,6 +48,15 @@ function stageWeather(game, kind, cover = 0, radius = 60) {
     }
     weather.snowCover[x] = cover * (0.55 + ((x * 37) % 23) / 40);
   }
+}
+
+/** Put the quest tracker on a believable rung: the listed quests are ticked, the next one is live. */
+function stageQuests(game, done) {
+  game.quests.done = done.slice();
+  game.quests.index = done.length;
+  game.quests.cleared = done.length >= QUESTS.length;
+  game.quests.pulse = 0;
+  game.quests.banner = 0;
 }
 
 /** A toast aged past its slide-in, so a still frame shows a settled card. */
@@ -201,6 +211,7 @@ export function stageShot(name, game) {
     game.inventory[LADDER] = 4;
     game.inventory[LANTERN] = 1;
     game.stats.crafted = 2;
+    stageQuests(game, ['gems']);
     stageWeather(game, 'rain', 0, 0);
     stageExplore(game, sx, surface, 16);
     stageToast(game, 'FIRST TORCH', '3 torches — place one in a cave', 'torch');
@@ -267,6 +278,7 @@ export function stageShot(name, game) {
       touch: 0,
     });
 
+    stageQuests(game, ['gems']);
     stageWeather(game, 'snow', 0.8, 80);
     stageExplore(game, rare.x, depth + 2, 16);
     stageToast(game, 'UPSIDE DOWN', 'the ceiling is a floor now', 'flip');
@@ -291,6 +303,7 @@ export function stageShot(name, game) {
     placeFeet(game, portal.tileX - 2, game.worldData.surface[portal.tileX - 2]);
     game.world.set(portal.tileX - 4, game.worldData.surface[portal.tileX - 4] - 1, TORCH);
     game.world.set(portal.tileX + 4, game.worldData.surface[portal.tileX + 4] - 1, LANTERN);
+    stageQuests(game, ['gems', 'torch', 'deep']);
     stageWeather(game, 'clear', 0, 0);
     stageExplore(game, portal.tileX, portal.y + 2, 20);
     stageToast(game, 'ALL TWELVE', 'every glow gem is out of the ground', 'gem');

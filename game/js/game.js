@@ -46,6 +46,7 @@ import { craftBySlot, createCrafting, resetCrafting, toggleCrafting } from './cr
 import { createMobs, updateMobs } from './mobs.js';
 import { createExploration, resetExploration, revealAround } from './minimap.js';
 import { createToasts, milestone, resetToasts, updateToasts } from './toasts.js';
+import { createQuests, resetQuests } from './quests.js';
 
 export const MODE_TITLE = 'title';
 export const MODE_PLAY = 'play';
@@ -103,6 +104,9 @@ export function createGame(seed) {
     mobs: null,
     exploration: createExploration(WORLD.width, WORLD.height),
     toasts: createToasts(),
+    quests: createQuests(),
+    // The lens pass (vignette + grain) is on by default; V flips it in main.js.
+    fxOverlay: true,
     milestones: {},
     weatherSeen: false,
   };
@@ -152,6 +156,8 @@ export function newWorld(game, seed) {
   else game.exploration = createExploration(WORLD.width, WORLD.height);
   if (game.toasts) resetToasts(game.toasts);
   else game.toasts = createToasts();
+  if (game.quests) resetQuests(game.quests);
+  else game.quests = createQuests();
   game.mobs = createMobs(game);
   game.milestones = {};
   game.weatherSeen = false;

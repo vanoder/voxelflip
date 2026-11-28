@@ -102,11 +102,44 @@ function daylightOf(phase) {
   return Math.max(0, Math.min(1, (sunHeight(phase) + 0.22) / 0.92));
 }
 
+/**
+ * One mutable clock for the background. main.js owns it and ticks it every frame, which is what
+ * lets the far hills drift even while the run is frozen on the title screen.
+ */
+export function createParallax() {
+  return { time: 0 };
+}
+
+export function updateParallax(parallax, dt) {
+  if (!parallax) return;
+  parallax.time += dt;
+}
+
+/**
+ * Four static grain sheets, cycled by the clock. A fresh sheet every few frames reads as film
+ * grain; generating pixels per frame would cost far more for no visible gain.
+ */
+function buildGrain() {
+  const sheets = [];
+  for (let s = 0; s < 4; s += 1) {
+    const light = [];
+    const dark = [];
+    for (let i = 0; i < 620; i += 1) {
+      const dot = [Math.random() * VIEW.width, Math.random() * VIEW.height, Math.random() > 0.86 ? 2 : 1];
+      if (Math.random() > 0.5) light.push(dot);
+      else dark.push(dot);
+    }
+    sheets.push({ light, dark });
+  }
+  return sheets;
+}
+
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d', { alpha: false });
   canvas.width = VIEW.width;
   canvas.height = VIEW.height;
   ctx.imageSmoothingEnabled = false;
+  const grainSheets = buildGrain();
 
   function draw(game, mouse) {
     const clock = game.mode === 'title' ? game.titleTime : game.time + 20;
@@ -133,7 +166,7 @@ export function createRenderer(canvas) {
     drawWeatherWash(game);
     ctx.restore();
 
-    drawVignette();
+    drawOverlay(game, clock);
     drawWeather(ctx, game, clock);
     if (game.mode === 'play' || game.mode === 'paused') {
       drawHud(ctx, game, clock);
@@ -191,6 +224,7 @@ export function createRenderer(canvas) {
 
     drawDriftingRocks(game, horizon, light, clock);
     drawRidges(game, horizon, light, twilight);
+    drawRuinsParallax(game, horizon, light);
 
     if (horizon < VIEW.height) drawUnderground(game, horizon, light, clock);
 
@@ -354,6 +388,92 @@ export function createRenderer(canvas) {
     haze.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = haze;
     ctx.fillRect(0, horizon - 230, VIEW.width, 210);
+  }
+
+  /**
+   * Three silhouette bands of hills with ruins on them, drawn between the far ridges and the
+   * world: a broken tower and a low wall on every layer, each scrolling at its own speed so the
+   * sky has depth before the tiles begin. The arches are holes cut with the even-odd rule, which
+   * keeps the sky gradient visible through them instead of painting it again.
+   */
+  function drawRuinsParallax(game, horizon, light) {
+    if (horizon < -320) return;
+    const cam = game.camera.x;
+    const drift = (game.parallax?.time ?? 0) * 5;
+    const layers = [
+      { p: 0.048, base: 244, amp: 52, wave: 250, spacing: 296, seed: 611, alpha: 0.18, far: '#22344a', near: '#93aebc', tower: 86 },
+      { p: 0.104, base: 158, amp: 62, wave: 176, spacing: 238, seed: 653, alpha: 0.4, far: '#152238', near: '#6f8fa2', tower: 112 },
+      { p: 0.196, base: 76, amp: 70, wave: 126, spacing: 188, seed: 701, alpha: 0.86, far: '#0a1120', near: '#46656f', tower: 142 },
+    ];
+
+    for (const layer of layers) {
+      const shift = cam * layer.p + drift * layer.p * 4;
+
+      // The hill body itself: three sines of different periods, so no two crests repeat.
+      ctx.beginPath();
+      ctx.moveTo(-24, VIEW.height);
+      for (let x = -24; x <= VIEW.width + 24; x += 14) {
+        const wx = (x + shift) / layer.wave;
+        const roll =
+          Math.sin(wx) * 0.5 + Math.sin(wx * 1.83 + layer.seed) * 0.32 + Math.sin(wx * 0.47 + 2.1) * 0.18;
+        ctx.lineTo(x, horizon - layer.base - roll * layer.amp);
+      }
+      ctx.lineTo(VIEW.width + 24, VIEW.height);
+      ctx.closePath();
+      ctx.fillStyle = mixAlpha(layer.far, layer.near, light, layer.alpha);
+      ctx.fill();
+
+      // Ruins, one per slot, skipped now and then so the skyline is not a picket fence.
+      const span = layer.spacing;
+      const first = Math.floor(shift / span) - 1;
+      const count = Math.ceil(VIEW.width / span) + 3;
+      for (let slot = first; slot < first + count; slot += 1) {
+        const pick = hash01(slot, layer.seed, game.seed);
+        if (pick < 0.42) continue;
+        const x = slot * span - shift + hash01(slot, layer.seed + 3, game.seed) * 60;
+        if (x < -120 || x > VIEW.width + 120) continue;
+        const w = 20 + hash01(slot, layer.seed + 5, game.seed) * 24;
+        const tall = layer.tower * (0.45 + hash01(slot, layer.seed + 7, game.seed) * 0.7);
+        const ground = horizon - layer.base + 4;
+        const top = ground - tall;
+
+        ctx.beginPath();
+        ctx.rect(x, top, w, tall);
+        // A broken crown: a stub of wall beside the gap where the rest fell away.
+        ctx.rect(x + w * 0.58, top - 16, w * 0.26, 17);
+        // The arch: two jambs and a round head, cut out below.
+        const aw = w * 0.32;
+        const ah = Math.min(tall * 0.62, 48);
+        const cx = x + w / 2;
+        ctx.moveTo(cx - aw / 2, ground);
+        ctx.lineTo(cx - aw / 2, ground - ah + aw / 2);
+        ctx.arc(cx, ground - ah + aw / 2, aw / 2, Math.PI, 0, false);
+        ctx.lineTo(cx + aw / 2, ground);
+        ctx.closePath();
+        ctx.fillStyle = mixAlpha(layer.far, layer.near, light, Math.min(1, layer.alpha + 0.06));
+        ctx.fill('evenodd');
+
+        // A single lit window on the nearest band, which is what makes a ruin read as built.
+        if (layer.p > 0.15 && tall > 96) {
+          ctx.fillStyle = `rgba(255,196,120,${0.16 + 0.1 * Math.sin(cam * 0.01 + slot)})`;
+          ctx.fillRect(x + w * 0.28, top + tall * 0.28, 3, 4);
+        }
+      }
+
+      // A faint crest line on the near band separates the ruins from the hills behind them.
+      if (layer.p > 0.15) {
+        ctx.beginPath();
+        for (let x = -24; x <= VIEW.width + 24; x += 14) {
+          const wx = (x + shift) / layer.wave;
+          const roll =
+            Math.sin(wx) * 0.5 + Math.sin(wx * 1.83 + layer.seed) * 0.32 + Math.sin(wx * 0.47 + 2.1) * 0.18;
+          ctx.lineTo(x, horizon - layer.base - roll * layer.amp + 0.5);
+        }
+        ctx.strokeStyle = `rgba(255,206,150,${0.04 + 0.05 * (1 - light)})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
   }
 
   /** Below the skyline: dark rock, distant cave walls and drifting underground dust. */
@@ -1139,7 +1259,13 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawVignette() {
+  /**
+   * The lens pass: a vignette that pulls the corners down, then a film-grain sheet on top. V turns
+   * both off for a clean capture; the HUD is drawn after this, so the interface stays crisp.
+   */
+  function drawOverlay(game, clock) {
+    if (game.fxOverlay === false) return;
+
     const v = ctx.createRadialGradient(
       VIEW.width / 2,
       VIEW.height / 2,
@@ -1153,6 +1279,12 @@ export function createRenderer(canvas) {
     v.addColorStop(1, 'rgba(2,5,12,0.26)');
     ctx.fillStyle = v;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+
+    const sheet = grainSheets[Math.floor(clock * 18) % grainSheets.length];
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    for (const dot of sheet.light) ctx.fillRect(dot[0], dot[1], dot[2], dot[2]);
+    ctx.fillStyle = 'rgba(0,0,0,0.055)';
+    for (const dot of sheet.dark) ctx.fillRect(dot[0], dot[1], dot[2], dot[2]);
   }
 
   // ------------------------------------------------------------------ player

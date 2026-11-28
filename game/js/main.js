@@ -22,7 +22,8 @@ import {
 } from './game.js';
 import { createInput, withoutEdges } from './input.js';
 import { seedFromText } from './noise.js';
-import { createRenderer } from './render.js';
+import { createParallax, createRenderer, updateParallax } from './render.js';
+import { updateQuests } from './quests.js';
 import { screenAction } from './screens.js';
 import { stageShot } from './shots.js';
 import { craftingAction } from './crafting.js';
@@ -68,6 +69,9 @@ const seed = resolveSeed();
 const canvas = document.getElementById('game');
 const game = createGame(seed);
 const renderer = createRenderer(canvas);
+// The background's own clock, ticked by the loop below rather than by the simulation, so the hills
+// keep drifting on the title screen and while paused.
+game.parallax = createParallax();
 const audio = createAudio();
 const input = createInput(canvas);
 
@@ -79,6 +83,11 @@ function setHum() {
   if (!audio.isUnlocked() || audio.isMuted()) return;
   const level = game.mode === MODE_PLAY ? 0.024 : game.mode === MODE_PAUSED ? 0.008 : 0.014;
   audio.setHum(level);
+}
+
+function toggleFxOverlay() {
+  game.fxOverlay = game.fxOverlay === false;
+  game.sound('click');
 }
 
 function toggleMute() {
@@ -137,6 +146,7 @@ function handleUi() {
 
 function handleModeKeys(frame) {
   if (frame.mutePressed) toggleMute();
+  if (frame.vignettePressed) toggleFxOverlay();
 
   if (game.mode === MODE_PAUSED) {
     if (frame.pausePressed) game.mode = MODE_PLAY;
@@ -203,12 +213,16 @@ function runGame() {
     let steps = 0;
     while (accumulator >= STEP && steps < MAX_STEPS) {
       updateGame(game, STEP, edges);
+      // The quest chain only reads the run, so it advances beside the simulation and never
+      // inside it: a completed quest pays out on the same step the goal was reached.
+      updateQuests(game, STEP);
       edges = withoutEdges(frameInput);
       accumulator -= STEP;
       steps += 1;
     }
     if (steps === MAX_STEPS) accumulator = 0;
 
+    updateParallax(game.parallax, elapsed);
     renderer.draw(game, input.mouse());
   }
 

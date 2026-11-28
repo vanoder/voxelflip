@@ -221,6 +221,12 @@ export function createAudio() {
         tone({ freq: 110, endFreq: 440, type: 'sine', duration: 1.3, gain: 0.06 });
         arpeggio([440, 554, 660, 880], 0.12, 0.04, 'sine', 0.5);
         break;
+      case 'quest':
+        // The fanfare: a rising major run, a bell on the top note, and a low root to land it.
+        arpeggio([523.25, 659.25, 783.99, 1046.5], 0.075, 0.075, 'triangle', 0.42);
+        bell(1318.5, 0.32, 0.06, 1.1);
+        tone({ freq: 130.81, type: 'sine', duration: 0.7, gain: 0.06, delay: 0.04 });
+        break;
       case 'win':
         arpeggio([523, 659, 784, 1046, 1318], 0.09, 0.09, 'triangle', 0.5);
         tone({ freq: 1568, type: 'sine', duration: 1.2, gain: 0.06, delay: 0.5 });

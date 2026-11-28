@@ -4,6 +4,7 @@
 import { BIOME, BIOME_NAMES, BLOCKS, ENERGY, GEM_TOTAL, GROUND_GEMS, HOTBAR, LAVA, SPIKE, TILE, TORCH, VIEW } from './config.js';
 import { weatherCountdown, weatherTint } from './weather.js';
 import { nearbyMobs } from './mobs.js';
+import { depthMeters, drawQuestTracker } from './quests.js';
 
 function roundRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
@@ -144,6 +145,88 @@ function compassArrow(ctx, x, y, angle, color) {
   ctx.restore();
 }
 
+/**
+ * The depth gauge. A signed metre count relative to the surface column under the robot, a track that
+ * puts the surface line in the middle, and an arrow that points at whichever way the sky is. The
+ * same number the tracker's third quest counts, so the two can never disagree.
+ */
+function drawDepthMeter(ctx, game, clock) {
+  const p = game.player;
+  const depth = depthMeters(game);
+  const above = depth < 0;
+  const magnitude = Math.abs(depth);
+  const x = 22;
+  const y = 384;
+  const w = 268;
+  const h = 112;
+
+  panel(ctx, x, y, w, h);
+  label(ctx, 'DEPTH GAUGE', x + 14, y + 17, 'rgba(160,235,245,0.7)', 9);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = above ? '#ffc0f4' : '#9beeff';
+  ctx.font = 'bold 10px "Courier New", monospace';
+  ctx.fillText(above ? 'ABOVE SURFACE' : 'BELOW SURFACE', x + w - 14, y + 17);
+
+  // The arrow and the big reading. It breathes a little while the robot is airborne, which is
+  // what makes it read as a live instrument rather than a static plate.
+  const pulse = 0.75 + 0.25 * Math.sin(clock * 4);
+  const arrowX = x + 30;
+  const arrowY = y + 48;
+  ctx.save();
+  ctx.translate(arrowX, arrowY);
+  ctx.rotate(above ? -Math.PI / 2 : Math.PI / 2);
+  ctx.fillStyle = above ? `rgba(255,157,226,${pulse})` : `rgba(126,243,255,${pulse})`;
+  ctx.beginPath();
+  ctx.moveTo(11, 0);
+  ctx.lineTo(-7, -8);
+  ctx.lineTo(-3, 0);
+  ctx.lineTo(-7, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = above ? '#ffe0ff' : '#e8fdff';
+  ctx.font = 'bold 30px "Courier New", monospace';
+  ctx.fillText(String(magnitude), x + 48, y + 60);
+  const digits = ctx.measureText(String(magnitude)).width;
+  ctx.fillStyle = 'rgba(170,205,220,0.65)';
+  ctx.font = 'bold 13px "Courier New", monospace';
+  ctx.fillText('m', x + 52 + digits, y + 60);
+
+  // Track: -40 m above the surface at the left edge, +80 m below at the right.
+  const scale = { low: -40, high: 80 };
+  const trackX = x + 16;
+  const trackW = w - 32;
+  const trackY = y + 82;
+  const at = (value) => trackX + Math.max(0, Math.min(1, (value - scale.low) / (scale.high - scale.low))) * trackW;
+
+  ctx.fillStyle = 'rgba(120,150,170,0.2)';
+  ctx.fillRect(trackX, trackY, trackW, 4);
+
+  const surfaceX = at(0);
+  ctx.fillStyle = 'rgba(190,225,235,0.7)';
+  ctx.fillRect(surfaceX - 1, trackY - 5, 2, 14);
+  for (let mark = -40; mark <= 80; mark += 20) {
+    const mx = at(mark);
+    ctx.fillStyle = 'rgba(140,175,195,0.28)';
+    ctx.fillRect(mx, trackY + 4, 1, 3);
+    label(ctx, String(Math.abs(mark)), mx, trackY + 16, 'rgba(140,170,190,0.4)', 7, 'center');
+  }
+
+  const markerX = at(depth);
+  ctx.fillStyle = above ? 'rgba(255,157,226,0.32)' : 'rgba(110,241,255,0.32)';
+  ctx.fillRect(Math.min(markerX, surfaceX), trackY + 1, Math.abs(markerX - surfaceX), 2);
+  ctx.fillStyle = above ? '#ffb9ff' : '#6ef1ff';
+  ctx.fillRect(markerX - 2, trackY - 7, 4, 18);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.fillRect(markerX - 1, trackY - 9, 2, 2);
+
+  label(ctx, 'SKY', trackX + 8, trackY - 3, 'rgba(160,190,210,0.45)', 7, 'center');
+  label(ctx, 'DEEP', trackX + trackW - 8, trackY - 3, 'rgba(160,190,210,0.45)', 7, 'center');
+  label(ctx, '0', surfaceX, trackY - 3, 'rgba(210,240,250,0.6)', 7, 'center');
+}
+
 export function drawHud(ctx, game, clock) {
   const p = game.player;
   const data = game.worldData;
@@ -280,6 +363,10 @@ export function drawHud(ctx, game, clock) {
   label(ctx, game.gems < 1 ? 'LOCKED — MINE ONE GLOW GEM' : `PRESS F TO FLIP  (-${ENERGY.flipCost})`, 36, 239, game.gems < 1 ? 'rgba(255,170,140,0.72)' : 'rgba(170,210,225,0.62)', 8);
   label(ctx, game.gems < 1 ? 'NO FLIP YET' : 'FRUIT +46', 276, 239, 'rgba(120,225,240,0.7)', 8, 'right');
 
+  // --- quest chain and depth gauge ----------------------------------------------------------
+  drawQuestTracker(ctx, game, clock);
+  drawDepthMeter(ctx, game, clock);
+
   // --- clock ------------------------------------------------------------------------------
   panel(ctx, VIEW.width - 258, 18, 236, 58);
   label(ctx, 'RUN TIME', VIEW.width - 244, 35, 'rgba(170,205,225,0.66)', 8);
@@ -392,7 +479,7 @@ export function drawHud(ctx, game, clock) {
   label(ctx, 'LMB  MINE   ·   RMB  BUILD   ·   1-8  SELECT', 24, VIEW.height - 10, 'rgba(160,190,210,0.4)', 8);
   label(
     ctx,
-    game.muted ? 'MUTED [M]' : 'C  CRAFT   ·   F  FLIP   ·   M  MUTE',
+    game.muted ? 'MUTED [M]' : 'C  CRAFT   ·   F  FLIP   ·   V  FX   ·   M  MUTE',
     VIEW.width - 24,
     VIEW.height - 22,
     game.muted ? 'rgba(255,170,140,0.7)' : 'rgba(160,190,210,0.4)',

@@ -10,6 +10,7 @@
 <meta property="og:title" content="VOXELFLIP">
 <meta property="og:description" content="Mine the floor. Flip the sky. A 2D voxel sandbox where gravity points whichever way you choose.">
 <meta property="og:type" content="website">
+<link rel="modulepreload" href="./js/quests.js">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23070c16'/%3E%3Crect x='8' y='8' width='16' height='16' transform='rotate(45 16 16)' fill='%2343e0e0'/%3E%3Crect x='14' y='14' width='4' height='4' transform='rotate(45 16 16)' fill='%23d8ffff'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -116,6 +117,7 @@
 <noscript>VOXELFLIP needs JavaScript to run. Enable it, then reload this page.</noscript>
 
 <script type="module" src="./js/main.js"></script>
+<script type="module" src="./js/quests.js"></script>
 <script>
   // The boot card belongs to the page, not the game, so it can leave even if a module dies late.
   // Two frames first, so the canvas already shows a real render underneath when the card fades.
